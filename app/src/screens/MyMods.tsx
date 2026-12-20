@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, toUiError, tr, type InstalledMod } from '../api'
+import { api, toUiError, tr, type InstalledMod, type UiError } from '../api'
 import { EmptyIcon, Loading, ModArt } from '../components/Visuals'
 import { Download, FolderOpen, History, MoreHorizontal, Play, Trash2, Wrench } from 'lucide-react'
 import { ErrorBox } from '../components/ErrorBox'
@@ -49,10 +49,24 @@ export function MyMods({
     return c && modStatus(c, data) === 'update'
   })
   const problems = data.repair.problems
-  const updateAll = () =>
+  // One mod that can't be updated doesn't stop the others; "Try again" only retries the ones that failed.
+  const updateAll = () => {
+    let left = updatable.map((m) => ({ key: m.key, name: m.name }))
     flow.run(t('common.loading'), async () => {
-      for (const m of updatable) await api.updateMod(m.key)
+      const failed: { key: string; name: string; error: UiError }[] = []
+      for (const m of left) {
+        try {
+          await api.updateMod(m.key)
+        } catch (e) {
+          failed.push({ ...m, error: toUiError(e) })
+        }
+      }
+      left = failed
+      if (failed.length > 0) {
+        throw { kind: failed[0].error.kind, detail: failed.map((f) => `${f.name}: ${f.error.detail}`).join('\n') } satisfies UiError
+      }
     }, t('common.done'))
+  }
 
   return (
     <div className="page">

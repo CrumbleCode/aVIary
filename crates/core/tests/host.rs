@@ -811,3 +811,78 @@ fn an_old_record_missing_a_file_the_list_added_gets_it() {
     // Kept at its version on purpose before, still kept.
     assert!(w.engine.state(w.t()).unwrap().pinned.contains("vicehook"));
 }
+
+/// Reported on 0.1.7: with VISE on, "Update" on ViceHook (off while VISE is on), and so "Update all",
+/// failed with "VISE is on and brings its own ViceHook".
+#[test]
+fn a_helper_that_is_off_for_vise_can_be_updated() {
+    let mut w = World::new();
+    w.install("kerosene");
+    w.install("vise");
+    assert!(!w.on("vicehook"));
+    let bin = w.bin();
+    // A newer ViceHook in the list.
+    let z = w.root.join("zips");
+    let vh21 = zip(
+        &z.join("vicehook-0.21.zip"),
+        &[
+            ("bin/ViceHook.dll", b"vicehook 0.21"),
+            ("bin/ViceMenu.asi", b"vicemenu 0.21"),
+        ],
+    );
+    let vh = w
+        .catalog
+        .mods
+        .iter_mut()
+        .find(|m| m.key == "vicehook")
+        .unwrap();
+    let mut v = vh.entry.versions[0].clone();
+    v.version = "0.21.0".into();
+    v.asset = vh21;
+    vh.entry.versions.push(v);
+
+    w.engine
+        .update(w.t(), &w.catalog, "vicehook", None, &noop)
+        .unwrap();
+    let st = w.engine.state(w.t()).unwrap();
+    let m = &st.mods["vicehook"];
+    assert_eq!(m.version, "0.21.0");
+    // Still off, still because of VISE; Kerosene stays on VISE.
+    assert!(!m.enabled && m.off_for.as_deref() == Some("vise"));
+    assert_eq!(
+        fs::read(bin.join("mods/ViceHook.dll.off")).unwrap(),
+        b"vicehook 0.21"
+    );
+    assert!(bin.join("plugins/Kerosene.asi").is_file());
+    assert_eq!(fs::read(bin.join("ViceHook.dll")).unwrap(), b"vise bridge");
+    // VISE itself updated too ("Update all"): everything stays where it runs.
+    let vise = w.catalog.mods.iter_mut().find(|m| m.key == "vise").unwrap();
+    let mut v = vise.entry.versions[0].clone();
+    v.version = "0.9.1".into();
+    vise.entry.versions.push(v);
+    w.engine
+        .update(w.t(), &w.catalog, "vise", None, &noop)
+        .unwrap();
+    assert!(w.on("vise") && !w.on("vicehook"));
+    assert!(bin.join("plugins/Kerosene.asi").is_file());
+    assert!(!bin.join("mods/ViceHook.dll").exists());
+    assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
+    // And it comes back on, at its new version, when VISE goes.
+    w.engine
+        .set_enabled(w.t(), "vise", false, true, &[])
+        .unwrap();
+    assert!(w.on("vicehook"));
+    assert_eq!(
+        fs::read(bin.join("mods/ViceHook.dll")).unwrap(),
+        b"vicehook 0.21"
+    );
+    assert!(bin.join("mods/Kerosene.asi").is_file());
+    // Installing ViceHook fresh while VISE is on is still refused, with a reason.
+    let w2 = World::new();
+    w2.install("vise");
+    let p = w2
+        .engine
+        .plan_install(w2.t(), &w2.catalog, "vicehook", None)
+        .unwrap();
+    assert!(p.blocked.unwrap().contains("brings its own"));
+}

@@ -333,7 +333,11 @@ impl Engine {
             }
             pass += 1;
         };
-        if let Some(si) = stand_ins.iter().find(|x| x.helper == root.key) {
+        // Installing a helper that a mod that is on brings its own copy of makes no sense. Updating one
+        // that is installed does: it stays off while that mod is on.
+        if let Some(si) = stand_ins.iter().find(|x| x.helper == root.key)
+            && !state.mods.contains_key(&root.key)
+        {
             plan.blocked = Some(format!(
                 "{} is on and brings its own {}; switch {} off to use {} on its own",
                 si.host, root.entry.name, si.host, root.entry.name
@@ -728,9 +732,13 @@ impl Engine {
                         &keep,
                         &mut report,
                     )?;
-                    // Parts set up for the old version stay (in aVIary's data folder).
+                    // Parts set up for the old version stay (in aVIary's data folder), and so does why
+                    // it is off (VISE's own ViceHook runs instead): it comes back on when VISE goes.
                     if let Some(o) = &old {
                         m.extras = o.extras.clone();
+                        if !enabled {
+                            m.off_for = o.off_for.clone();
+                        }
                     }
                     report
                         .how_to_use
@@ -984,7 +992,7 @@ impl Engine {
     ) -> Result<Report> {
         let plan = self.plan_install(t, catalog, key, version)?;
         if let Some(why) = plan.blocked {
-            return Err(Error::Invalid(why));
+            return Err(Error::Conflict(why));
         }
         self.apply(t, catalog, &plan.steps, &[], progress)
     }
