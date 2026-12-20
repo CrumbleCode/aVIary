@@ -16,6 +16,7 @@ pub mod detect;
 pub mod engine;
 pub mod error;
 pub mod extras;
+pub mod forge;
 pub mod guess;
 pub mod ini;
 pub mod library;

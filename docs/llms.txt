@@ -25,7 +25,7 @@
 
 ## Safety
 
-- Every listed mod is open source; downloads come from the author's own GitHub release.
+- Downloads come from the author's own release on GitHub or git.gtahub.st; almost every listed mod is open source, and a mod page says so when it is not.
 - Mods are added by pull request and reviewed by a maintainer.
 - The list is signed; each download is checked against its SHA-256 before it is unpacked.
 - .bat, .cmd and .ps1 files from mods are never run.

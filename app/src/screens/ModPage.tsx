@@ -12,6 +12,16 @@ import { PopularityFacts } from '../components/Popularity'
 import { Extras } from '../components/Extras'
 
 /** Release notes from GitHub are markdown; show them as clean text (never as HTML). */
+/** "GitHub" for github.com, otherwise the site's own name (git.gtahub.st). */
+function hostLabel(url: string): string {
+  try {
+    const h = new URL(url).hostname
+    return h === 'github.com' ? 'GitHub' : h
+  } catch {
+    return 'GitHub'
+  }
+}
+
 function plain(md: string): string {
   return md
     .replace(/\r\n/g, "\n")
@@ -277,7 +287,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
             <PopularityFacts entry={e} />
           </ul>
           <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={() => void api.openLink(e.homepage)}>
-            {t('mod.viewOnGithub')}
+            {t('mod.viewOnGithub', { host: hostLabel(e.homepage) })}
             <ExternalLink size={15} />
           </button>
           {mod.source_id === 'official' && (

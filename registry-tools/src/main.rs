@@ -9,11 +9,12 @@ use std::process::ExitCode;
 use aviary_core::archive;
 use aviary_core::catalog::{GhRelease, pick_asset};
 use aviary_core::crypto;
+use aviary_core::forge::{self, Repo};
 use aviary_core::guess::guess;
 use aviary_core::model::{Asset, BuildsFile, Index, ModEntry, ModKind, ModVersion, SCHEMA, Text};
 use aviary_core::net::{Fetched, Http, Net};
 use aviary_core::rules;
-use aviary_core::validate::{self, github_owner_repo};
+use aviary_core::validate;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 
@@ -250,7 +251,7 @@ fn run(cli: Cli) -> Res<()> {
 }
 
 /// Image links in a README (markdown and <img>), made absolute.
-fn readme_images(md: &str, owner: &str, repo: &str, branch: &str) -> Vec<String> {
+fn readme_images(md: &str, home: &Repo, branch: &str) -> Vec<String> {
     let mut found: Vec<String> = vec![];
     let bytes = md.as_bytes();
     let mut push = |raw: &str| {
@@ -260,18 +261,11 @@ fn readme_images(md: &str, owner: &str, repo: &str, branch: &str) -> Vec<String>
             return;
         }
         let abs = if u.starts_with("https://") {
-            u.replace(
-                &format!("https://github.com/{owner}/{repo}/blob/"),
-                &format!("https://raw.githubusercontent.com/{owner}/{repo}/"),
-            )
-            .replace("?raw=true", "")
+            home.to_raw(u)
         } else if u.starts_with("http") || u.starts_with("data:") || u.starts_with('#') {
             return;
         } else {
-            format!(
-                "https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{}",
-                u.trim_start_matches("./").trim_start_matches('/')
-            )
+            home.raw(branch, u)
         };
         if !found.contains(&abs) {
             found.push(abs);
@@ -331,14 +325,17 @@ fn readme_images(md: &str, owner: &str, repo: &str, branch: &str) -> Vec<String>
             ]
             .iter()
             .any(|w| path.rsplit('/').next().unwrap_or_default().contains(w));
-            picture && !junk && validate::IMAGE_HOSTS.iter().any(|h| u.starts_with(h))
+            picture
+                && !junk
+                && !u.contains("/releases/download/")
+                && validate::IMAGE_HOSTS.iter().any(|h| u.starts_with(h))
         })
         .collect()
 }
 
 /// Pictures stored in the repository itself, for mods whose README shows none: one banner or
 /// cover first, then screenshots. Icons, logos, fonts and the mod's own in-game files are skipped.
-fn tree_images(files: &[(String, u64)], owner: &str, repo: &str, branch: &str) -> Vec<String> {
+fn tree_images(files: &[(String, u64)], home: &Repo, branch: &str) -> Vec<String> {
     const SHOT: &[&str] = &[
         "screenshot",
         "screen",
@@ -404,10 +401,7 @@ fn tree_images(files: &[(String, u64)], owner: &str, repo: &str, branch: &str) -
         {
             continue;
         }
-        let url = format!(
-            "https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{}",
-            path.replace(' ', "%20")
-        );
+        let url = home.raw(branch, &path.replace(' ', "%20"));
         if SHOT.iter().any(|w| name.contains(w)) || l.contains("screenshots/") {
             shots.push(url);
         } else if BANNER.iter().any(|w| name.contains(w)) {
@@ -422,7 +416,7 @@ fn tree_images(files: &[(String, u64)], owner: &str, repo: &str, branch: &str) -
 /// See `Cmd::Images`.
 fn images_cmd(dir: &Path, only: Option<&str>, force: bool, max: usize) -> Res<()> {
     #[derive(Deserialize)]
-    struct Repo {
+    struct RepoInfo {
         default_branch: String,
     }
     let reg = load_registry(dir)?;
@@ -431,28 +425,22 @@ fn images_cmd(dir: &Path, only: Option<&str>, force: bool, max: usize) -> Res<()
         if only.is_some_and(|o| o != m.id) || (!force && !m.images.is_empty()) {
             continue;
         }
-        let Some((owner, repo)) = github_owner_repo(&m.homepage) else {
+        let Some(home) = Repo::parse(&m.homepage) else {
             continue;
         };
-        let info: Repo = match gh_json(
-            &http,
-            &format!("https://api.github.com/repos/{owner}/{repo}"),
-        ) {
+        let info: RepoInfo = match gh_json(&http, &home.api("")) {
             Ok(r) => r,
             Err(e) => {
                 println!("{}: {e}", m.id);
                 continue;
             }
         };
-        let md = match gh_get(
-            &http,
-            &format!("https://api.github.com/repos/{owner}/{repo}/readme"),
-            Some("application/vnd.github.raw"),
-        ) {
+        let (readme, accept) = home.readme_api();
+        let md = match gh_get(&http, &readme, Some(accept)) {
             Ok(b) => String::from_utf8_lossy(&b).to_string(),
             Err(_) => String::new(),
         };
-        let mut imgs = readme_images(&md, &owner, &repo, &info.default_branch);
+        let mut imgs = readme_images(&md, &home, &info.default_branch);
         if imgs.is_empty() {
             #[derive(Deserialize)]
             struct Tree {
@@ -464,14 +452,11 @@ fn images_cmd(dir: &Path, only: Option<&str>, force: bool, max: usize) -> Res<()
                 #[serde(default)]
                 size: u64,
             }
-            let url = format!(
-                "https://api.github.com/repos/{owner}/{repo}/git/trees/{}?recursive=1",
-                info.default_branch
-            );
+            let url = home.api(&format!("/git/trees/{}?recursive=1", info.default_branch));
             if let Ok(t) = gh_json::<Tree>(&http, &url) {
                 let files: Vec<(String, u64)> =
                     t.tree.into_iter().map(|n| (n.path, n.size)).collect();
-                imgs = tree_images(&files, &owner, &repo, &info.default_branch);
+                imgs = tree_images(&files, &home, &info.default_branch);
             }
         }
         // Only links that answer with an image.
@@ -621,16 +606,14 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
         if only.is_some_and(|o| o != m.id) {
             continue;
         }
-        let Some((owner, repo)) = github_owner_repo(&m.homepage) else {
+        let Some(home) = Repo::parse(&m.homepage) else {
             continue;
         };
+        let (owner, repo) = (&home.owner, &home.name);
         let Some(base) = m.latest().cloned() else {
             continue;
         };
-        let releases: Vec<GhRelease> = match gh_json(
-            &http,
-            &format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=30"),
-        ) {
+        let releases: Vec<GhRelease> = match gh_json(&http, &home.api("/releases?per_page=30")) {
             Ok(r) => r,
             Err(e) => {
                 println!("{}: {e}", m.id);
@@ -639,15 +622,16 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
         };
         // A repository that moved (renamed or handed to an organisation): GitHub redirects, but its
         // downloads now live under another name than the homepage. A curator updates the entry.
-        let home = format!("github.com/{}/{}/", owner, repo).to_lowercase();
+        let site = format!("{}/", home.host);
+        let own = format!("{}/{}/{}/", home.host, owner, repo).to_lowercase();
         if let Some(moved) = releases
             .iter()
             .flat_map(|r| r.assets.iter())
             .map(|a| a.browser_download_url.to_lowercase())
-            .find(|u| u.contains("github.com/") && !u.contains(&home))
+            .find(|u| u.contains(&site) && !u.contains(&own))
         {
             let to = moved
-                .split("github.com/")
+                .split(&site)
                 .nth(1)
                 .map(|r| r.split('/').take(2).collect::<Vec<_>>().join("/"))
                 .unwrap_or_default();
@@ -973,19 +957,18 @@ fn build_index(dir: &Path, out: &Path, stats: bool) -> Res<()> {
     });
     if stats {
         for m in mods.iter_mut() {
-            if let Some((o, r)) = github_owner_repo(&m.homepage) {
-                if let Ok(repo) = gh_json::<serde_json::Value>(
-                    &http,
-                    &format!("https://api.github.com/repos/{o}/{r}"),
-                ) {
+            if let Some(home) = Repo::parse(&m.homepage) {
+                if let Ok(repo) = gh_json::<serde_json::Value>(&http, &home.api("")) {
                     m.repo_created = repo["created_at"].as_str().map(str::to_string);
-                    m.stars = repo["stargazers_count"].as_u64();
+                    // Gitea calls them stars_count.
+                    m.stars = repo["stargazers_count"]
+                        .as_u64()
+                        .or_else(|| repo["stars_count"].as_u64());
                     m.forks = repo["forks_count"].as_u64();
                 }
-                if let Ok(rels) = gh_json::<Vec<GhRelease>>(
-                    &http,
-                    &format!("https://api.github.com/repos/{o}/{r}/releases?per_page=100"),
-                ) {
+                if let Ok(rels) =
+                    gh_json::<Vec<GhRelease>>(&http, &home.api("/releases?per_page=100"))
+                {
                     m.downloads = Some(
                         rels.iter()
                             .flat_map(|r| r.assets.iter())
@@ -1029,7 +1012,12 @@ fn gh_headers() -> Vec<(String, String)> {
 }
 
 fn gh_get(http: &dyn Http, url: &str, accept: Option<&str>) -> Res<Vec<u8>> {
-    let mut owned = gh_headers();
+    // GitHub's headers and token only go to GitHub.
+    let mut owned = if url.starts_with("https://api.github.com/") {
+        gh_headers()
+    } else {
+        vec![("Accept".to_string(), "application/json".to_string())]
+    };
     if let Some(a) = accept {
         owned.retain(|(k, _)| k != "Accept");
         owned.push(("Accept".into(), a.into()));
@@ -1048,15 +1036,20 @@ fn gh_json<T: for<'de> Deserialize<'de>>(http: &dyn Http, url: &str) -> Res<T> {
     serde_json::from_slice(&gh_get(http, url, None)?).map_err(|e| format!("{url}: {e}"))
 }
 
-fn parse_repo(s: &str) -> Res<(String, String)> {
+/// A project link (GitHub or a trusted Gitea host), or `owner/repo` for GitHub.
+fn parse_repo(s: &str) -> Res<Repo> {
     let s = s.trim().trim_end_matches('/');
-    if let Some(x) = github_owner_repo(s) {
+    if let Some(x) = Repo::parse(s) {
         return Ok(x);
     }
     let mut it = s.split('/');
     match (it.next(), it.next(), it.next()) {
-        (Some(o), Some(r), None) if !o.is_empty() && !r.is_empty() => Ok((o.into(), r.into())),
-        _ => Err(format!("'{s}' is not owner/repo")),
+        (Some(o), Some(r), None) if !o.is_empty() && !r.is_empty() => Ok(Repo {
+            host: "github.com".into(),
+            owner: o.into(),
+            name: r.into(),
+        }),
+        _ => Err(format!("'{s}' is not owner/repo or a project link")),
     }
 }
 
@@ -1070,7 +1063,8 @@ fn draft(
     asset_pref: Option<&str>,
     out: Option<&Path>,
 ) -> Res<()> {
-    let (owner, name) = parse_repo(repo)?;
+    let home = parse_repo(repo)?;
+    let (owner, name) = (home.owner.clone(), home.name.clone());
     let http = Net::new().map_err(err)?;
     let tmp = std::env::temp_dir().join(format!("aviary-draft-{}.zip", std::process::id()));
     let (zip_path, asset_url, version, released, notes, description, license) = match zip {
@@ -1085,14 +1079,8 @@ fn draft(
         ),
         None => {
             let rel: GhRelease = match tag {
-                Some(t) => gh_json(
-                    &http,
-                    &format!("https://api.github.com/repos/{owner}/{name}/releases/tags/{t}"),
-                )?,
-                None => gh_json(
-                    &http,
-                    &format!("https://api.github.com/repos/{owner}/{name}/releases/latest"),
-                )?,
+                Some(t) => gh_json(&http, &home.api(&format!("/releases/tags/{t}")))?,
+                None => gh_json(&http, &home.api("/releases/latest"))?,
             };
             // An exact asset name (e.g. a single dxgi.dll or an installer .exe) wins over the zip guess.
             let exact =
@@ -1108,10 +1096,7 @@ fn draft(
                 &|_, _| {},
             )
             .map_err(err)?;
-            let repo_json: serde_json::Value = gh_json(
-                &http,
-                &format!("https://api.github.com/repos/{owner}/{name}"),
-            )?;
+            let repo_json: serde_json::Value = gh_json(&http, &home.api(""))?;
             (
                 tmp.clone(),
                 a.browser_download_url.clone(),
@@ -1168,7 +1153,7 @@ fn draft(
         id,
         name: name.clone(),
         author: owner.clone(),
-        homepage: format!("https://github.com/{owner}/{name}"),
+        homepage: home.web(),
         license,
         kind: if is_framework {
             ModKind::Framework
@@ -1309,10 +1294,61 @@ fn readme_flags(readme: &str) -> Vec<String> {
     ];
     for h in hosts {
         if l.contains(h) {
-            f.push(format!("download link outside GitHub ({h})"));
+            f.push(format!("download link outside the project ({h})"));
         }
     }
     f
+}
+
+/// Recently updated projects on a Gitea host, newest first, back to `since` (at most 300).
+/// Read-only copies of GitHub repositories and projects without releases are left out.
+fn gitea_recent(
+    http: &dyn Http,
+    host: &str,
+    since: Option<&str>,
+) -> Vec<(Repo, serde_json::Value)> {
+    #[derive(Deserialize)]
+    struct Page {
+        data: Vec<serde_json::Value>,
+    }
+    let mut out = vec![];
+    'pages: for page in 1..=6 {
+        let url = format!(
+            "https://{host}/api/v1/repos/search?sort=updated&order=desc&limit=50&page={page}"
+        );
+        let items = match gh_json::<Page>(http, &url) {
+            Ok(p) => p.data,
+            Err(e) => {
+                eprintln!("{host}: {e}");
+                break;
+            }
+        };
+        if items.is_empty() {
+            break;
+        }
+        for item in items {
+            let updated = item["updated_at"].as_str().unwrap_or_default();
+            if since.is_some_and(|d| updated < d) {
+                break 'pages;
+            }
+            let owner = item["owner"]["login"].as_str().unwrap_or_default();
+            let desc = item["description"].as_str().unwrap_or_default();
+            if item["mirror"].as_bool() == Some(true)
+                || item["fork"].as_bool() == Some(true)
+                || owner == "github"
+                || owner == "gtahub"
+                || desc.starts_with("Read-only copy of")
+                || desc.starts_with("Frozen read-only copy")
+                || item["release_counter"].as_u64() == Some(0)
+            {
+                continue;
+            }
+            if let Some(home) = item["html_url"].as_str().and_then(Repo::parse) {
+                out.push((home, item));
+            }
+        }
+    }
+    out
 }
 
 fn days_since(date: &str) -> i64 {
@@ -1332,8 +1368,8 @@ fn scout(
         .map(|r| {
             r.mods
                 .iter()
-                .filter_map(|(_, m)| github_owner_repo(&m.homepage))
-                .map(|(o, r)| format!("{o}/{r}").to_lowercase())
+                .filter_map(|(_, m)| Repo::parse(&m.homepage))
+                .map(|r| r.label().to_lowercase())
                 .collect()
         })
         .unwrap_or_default();
@@ -1356,7 +1392,8 @@ fn scout(
         })
         .unwrap_or_else(|_| DEFAULT_QUERIES.iter().map(|s| s.to_string()).collect());
 
-    let mut repos: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    // Keyed by Repo::label(): owner/repo on GitHub, host/owner/repo elsewhere.
+    let mut repos: BTreeMap<String, (Repo, serde_json::Value)> = BTreeMap::new();
     for q in &queries {
         let mut query = q.clone();
         if let Some(d) = since {
@@ -1373,20 +1410,23 @@ fn scout(
         match gh_json::<SearchResult>(&http, &url) {
             Ok(r) => {
                 for item in r.items {
-                    if let Some(n) = item["full_name"].as_str() {
-                        repos.entry(n.to_string()).or_insert(item);
+                    if let Some(home) = item["html_url"].as_str().and_then(Repo::parse) {
+                        repos.entry(home.label()).or_insert((home, item));
                     }
                 }
             }
             Err(e) => eprintln!("search '{q}' failed: {e}"),
         }
     }
+    for host in forge::GITEA_HOSTS {
+        for (home, item) in gitea_recent(&http, host, since) {
+            repos.entry(home.label()).or_insert((home, item));
+        }
+    }
     for e in extra {
-        let (o, r) = parse_repo(e)?;
-        if let Ok(v) =
-            gh_json::<serde_json::Value>(&http, &format!("https://api.github.com/repos/{o}/{r}"))
-        {
-            repos.insert(format!("{o}/{r}"), v);
+        let home = parse_repo(e)?;
+        if let Ok(v) = gh_json::<serde_json::Value>(&http, &home.api("")) {
+            repos.insert(home.label(), (home, v));
         }
     }
 
@@ -1402,7 +1442,7 @@ fn scout(
     ];
     let mut readme_hashes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut out = vec![];
-    for (full, item) in &repos {
+    for (full, (home, item)) in &repos {
         let lower = full.to_lowercase();
         if listed.contains(&lower) || deny.contains(&lower) {
             continue;
@@ -1415,22 +1455,27 @@ fn scout(
         if not_mods.iter().any(|k| dl.contains(k)) && !dl.contains("mod") {
             continue;
         }
-        let stars = item["stargazers_count"].as_u64().unwrap_or(0);
+        // Gitea: stars_count and updated_at.
+        let stars = item["stargazers_count"]
+            .as_u64()
+            .or_else(|| item["stars_count"].as_u64())
+            .unwrap_or(0);
         let created = item["created_at"].as_str().unwrap_or_default().to_string();
-        let pushed = item["pushed_at"].as_str().unwrap_or_default().to_string();
+        let pushed = item["pushed_at"]
+            .as_str()
+            .or_else(|| item["updated_at"].as_str())
+            .unwrap_or_default()
+            .to_string();
         let mut flags = vec![];
         let age = days_since(&created);
         if stars >= 50 && age < 3 {
             flags.push(format!("{stars} stars on a repo {age} day(s) old"));
         }
         // README via the API, as text. Never any release file.
-        let readme = gh_get(
-            &http,
-            &format!("https://api.github.com/repos/{full}/readme"),
-            Some("application/vnd.github.raw"),
-        )
-        .map(|b| String::from_utf8_lossy(&b).to_string())
-        .unwrap_or_default();
+        let (readme_url, accept) = home.readme_api();
+        let readme = gh_get(&http, &readme_url, Some(accept))
+            .map(|b| String::from_utf8_lossy(&b).to_string())
+            .unwrap_or_default();
         flags.extend(readme_flags(&readme));
         if readme.len() > 200 {
             readme_hashes
@@ -1438,11 +1483,8 @@ fn scout(
                 .or_default()
                 .push(full.clone());
         }
-        let releases: Vec<GhRelease> = gh_json(
-            &http,
-            &format!("https://api.github.com/repos/{full}/releases?per_page=5"),
-        )
-        .unwrap_or_default();
+        let releases: Vec<GhRelease> =
+            gh_json(&http, &home.api("/releases?per_page=5")).unwrap_or_default();
         let assets: Vec<&str> = releases
             .iter()
             .flat_map(|r| r.assets.iter().map(|a| a.name.as_str()))
@@ -1474,6 +1516,7 @@ fn scout(
             flags.push("release uses .rar/.7z (often password archives)".into());
         }
         if stars >= 50
+            && home.is_github()
             && let Some(owner) = item["owner"]["login"].as_str()
             && let Ok(u) = gh_json::<serde_json::Value>(
                 &http,
@@ -1504,7 +1547,7 @@ fn scout(
         score -= 4 * flags.len() as i32;
         out.push(Candidate {
             repo: full.clone(),
-            url: format!("https://github.com/{full}"),
+            url: home.web(),
             created,
             pushed,
             stars,
@@ -1621,17 +1664,13 @@ fn watch(dir: &Path, mark_gone: bool) -> Res<()> {
     let http = Net::new().map_err(err)?;
     let mut found = 0;
     for (path, m) in &reg.mods {
-        let Some((o, r)) = github_owner_repo(&m.homepage) else {
+        let Some(home) = Repo::parse(&m.homepage) else {
             continue;
         };
         if !m.versions.iter().any(|v| v.available) {
             continue; // already marked
         }
-        match gh_get(
-            &http,
-            &format!("https://api.github.com/repos/{o}/{r}"),
-            None,
-        ) {
+        match gh_get(&http, &home.api(""), None) {
             Ok(_) => {}
             Err(e) if repo_gone(&e) => {
                 found += 1;
@@ -1654,10 +1693,7 @@ fn watch(dir: &Path, mark_gone: bool) -> Res<()> {
             }
         }
         // Newest release, prereleases included (some mods only publish those).
-        match gh_json::<Vec<GhRelease>>(
-            &http,
-            &format!("https://api.github.com/repos/{o}/{r}/releases?per_page=1"),
-        ) {
+        match gh_json::<Vec<GhRelease>>(&http, &home.api("/releases?per_page=1")) {
             Ok(rels) => {
                 let Some(rel) = rels.into_iter().next() else {
                     continue;
@@ -1775,7 +1811,11 @@ mod tests {
             f("README.md"),
             ("screenshots/tiny.png".to_string(), 100),
         ];
-        let got = tree_images(&files, "o", "r", "main");
+        let got = tree_images(
+            &files,
+            &Repo::parse("https://github.com/o/r").unwrap(),
+            "main",
+        );
         let base = "https://raw.githubusercontent.com/o/r/main/";
         assert_eq!(
             got,
@@ -1797,11 +1837,30 @@ mod tests {
 
     #[test]
     fn parses_repos() {
-        assert_eq!(parse_repo("a/b").unwrap(), ("a".into(), "b".into()));
+        let ab = |r: Repo| (r.host, r.owner, r.name);
+        let gh = || ("github.com".to_string(), "a".to_string(), "b".to_string());
+        assert_eq!(ab(parse_repo("a/b").unwrap()), gh());
+        assert_eq!(ab(parse_repo("https://github.com/a/b/").unwrap()), gh());
         assert_eq!(
-            parse_repo("https://github.com/a/b/").unwrap(),
-            ("a".into(), "b".into())
+            ab(parse_repo("https://git.gtahub.st/seven/homestead").unwrap()),
+            ("git.gtahub.st".into(), "seven".into(), "homestead".into())
         );
         assert!(parse_repo("nope").is_err());
+    }
+
+    #[test]
+    fn gitea_readme_pictures_point_at_raw_files() {
+        let home = Repo::parse("https://git.gtahub.st/seven/homestead").unwrap();
+        let md = "![a](assets/homes.jpg) <img src=\"https://git.gtahub.st/seven/homestead/src/branch/main/assets/settings.png\"> \
+                  <img src=\"https://git.gtahub.st/seven/homestead/releases/download/v1/phone.jpg\">";
+        assert_eq!(
+            readme_images(md, &home, "main"),
+            vec![
+                "https://git.gtahub.st/seven/homestead/raw/branch/main/assets/homes.jpg"
+                    .to_string(),
+                "https://git.gtahub.st/seven/homestead/raw/branch/main/assets/settings.png"
+                    .to_string(),
+            ]
+        );
     }
 }
