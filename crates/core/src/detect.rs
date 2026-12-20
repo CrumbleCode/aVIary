@@ -330,7 +330,8 @@ mod tests {
         assert!(found.iter().all(|f| f.build_id == "victory-bogdy"));
         let b = builds();
         let bogdy = b.iter().find(|x| x.id == "victory-bogdy").unwrap();
-        assert!(!bogdy.exe_files);
+        // Its program has a folder of its own, outside the game folder: files beside it are fine (VISE).
+        assert!(bogdy.exe_files);
     }
 
     #[test]

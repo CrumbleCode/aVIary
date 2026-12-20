@@ -135,12 +135,15 @@ pub enum PlanWarning {
         path: String,
     },
     /// `host` brings its own copy of `helper`: `mods` run on it, and `off` (the helper itself) goes off.
+    /// `own`: someone else's copy of the helper in the mods folder (VIctory Bogdy's), which goes off too.
     /// `loose`: files placed by hand in the mods folder that the helper loaded, and that stop loading.
     Host {
         host: String,
         helper: String,
         mods: Vec<String>,
         off: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own: Vec<String>,
         loose: Vec<String>,
     },
 }
@@ -174,6 +177,12 @@ pub struct Report {
     /// Mods placed again because their entry in the list changed (`refresh_installed`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refreshed: Vec<String>,
+    /// Someone else's copies of a helper switched off because a mod that is on brings its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_off: Vec<String>,
+    /// Such copies switched back on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_on: Vec<String>,
 }
 
 /// A program aVIary may start for the user, checked against what was installed.
@@ -189,6 +198,9 @@ pub struct ForeignFile {
     pub name: String,
     pub enabled: bool,
     pub size: u64,
+    /// Off because this mod, which is on, brings its own copy (VISE and the build's ViceHook.dll).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off_for: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -376,9 +388,27 @@ impl Engine {
                 .get(&si.helper)
                 .filter(|m| m.enabled)
                 .map(|m| m.name.clone());
+            let foreign = self.foreign(t)?;
+            let helper_files: Vec<String> = catalog
+                .get(&si.helper)
+                .map(|h| {
+                    h.entry
+                        .claims
+                        .files
+                        .iter()
+                        .filter(|f| f.starts_with("{mods}/"))
+                        .map(|f| f.to_lowercase())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let own: Vec<String> = foreign
+                .iter()
+                .filter(|f| f.enabled && helper_files.contains(&f.path.to_lowercase()))
+                .map(|f| f.name.clone())
+                .collect();
             // The helper loaded plugins placed by hand beside it; once it is off, they stop loading.
-            let loose: Vec<String> = if off.is_some() {
-                self.foreign(t)?
+            let loose: Vec<String> = if off.is_some() || !own.is_empty() {
+                foreign
                     .into_iter()
                     .filter(|f| {
                         f.enabled
@@ -391,12 +421,13 @@ impl Engine {
             } else {
                 vec![]
             };
-            if !mods.is_empty() || off.is_some() {
+            if !mods.is_empty() || off.is_some() || !own.is_empty() {
                 plan.warnings.push(PlanWarning::Host {
                     host: si.host.clone(),
                     helper,
                     mods,
                     off,
+                    own,
                     loose,
                 });
             }
@@ -732,6 +763,7 @@ impl Engine {
                         &keep,
                         &mut report,
                     )?;
+                    provide_files(&mut m, catalog);
                     // Parts set up for the old version stay (in aVIary's data folder), and so does why
                     // it is off (VISE's own ViceHook runs instead): it comes back on when VISE goes.
                     if let Some(o) = &old {
@@ -838,17 +870,39 @@ impl Engine {
                 stamp.push((m.key.clone(), spec));
             }
         }
-        if !stamp.is_empty() {
-            let (_, mut st) = self.prepare(t)?;
+        // Records from 0.1.7 and 0.1.8 don't know which of the helper's files a copy replaces.
+        let unfilled: Vec<String> = state
+            .mods
+            .values()
+            .filter(|m| !steps.iter().any(|s| s.key == m.key))
+            .filter(|m| m.provides.iter().any(|p| p.files.is_empty()))
+            .map(|m| m.key.clone())
+            .collect();
+        let mut early = Report::default();
+        if !stamp.is_empty() || !unfilled.is_empty() {
+            let (roots, mut st) = self.prepare(t)?;
             for (k, spec) in stamp {
                 if let Some(m) = st.mods.get_mut(&k) {
                     m.spec = Some(spec);
                 }
             }
-            st.save(&self.dirs)?;
+            let mut filled = false;
+            for k in &unfilled {
+                if let Some(m) = st.mods.get_mut(k) {
+                    provide_files(m, catalog);
+                    filled |= m.provides.iter().any(|p| !p.files.is_empty());
+                }
+            }
+            if filled {
+                let mut tx = Tx::begin(&self.dirs, &t.install.id, "refresh")?;
+                settle(&mut tx, &self.dirs, &mut st, &roots, &mut early)?;
+                tx.commit(&st)?;
+            } else {
+                st.save(&self.dirs)?;
+            }
         }
         if steps.is_empty() {
-            return Ok(Report::default());
+            return Ok(early);
         }
         let mut r = self.apply(t, catalog, &steps, &[], progress)?;
         r.refreshed = steps.iter().map(|s| s.name.clone()).collect();
@@ -1128,11 +1182,18 @@ impl Engine {
                 return;
             }
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let off_for = state
+                .foreign_off_for
+                .iter()
+                .find(|(p, _)| p.eq_ignore_ascii_case(&base.to_string()))
+                .and_then(|(_, by)| state.mods.get(by))
+                .map(|m| m.name.clone());
             out.push(ForeignFile {
                 path: base.to_string(),
                 name: base.file_name().to_string(),
                 enabled,
                 size,
+                off_for,
             });
         };
         let loadable = |n: &str| {
@@ -1195,6 +1256,27 @@ impl Engine {
             return Err(Error::Invalid(format!(
                 "{path} is not a mod file aVIary may touch"
             )));
+        }
+        let held = state
+            .foreign_off_for
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(&tp.to_string()))
+            .map(|(p, by)| (p.clone(), by.clone()));
+        if let Some((p, by)) = held {
+            match state.mods.get(&by).filter(|m| m.enabled) {
+                Some(m) if enabled => {
+                    return Err(Error::Conflict(format!(
+                        "{} is on and brings its own {}; switch {} off to use this one",
+                        m.name,
+                        tp.file_name(),
+                        m.name
+                    )));
+                }
+                // Switched by hand from now on.
+                _ => {
+                    state.foreign_off_for.remove(&p);
+                }
+            }
         }
         let on = tp.resolve(&roots);
         let off = off_path(&on);
@@ -2219,6 +2301,7 @@ fn record(
                     key: helper_key(&cm.source_id, &p.id),
                     version: p.version.clone(),
                     plugins: TokenPath::parse(&p.plugins).ok().filter(|t| t.is_dir())?,
+                    files: vec![],
                 })
             })
             .collect(),
@@ -2247,6 +2330,22 @@ fn state_stand_ins(state: &InstallState) -> Vec<StandIn> {
             })
         })
         .collect()
+}
+
+/// The files in the mods folder of each helper `m` brings its own copy of, from the helper's claims.
+fn provide_files(m: &mut InstalledMod, catalog: &Catalog) {
+    for p in &mut m.provides {
+        if let Some(h) = catalog.get(&p.key) {
+            p.files = h
+                .entry
+                .claims
+                .files
+                .iter()
+                .filter_map(|f| TokenPath::parse(f).ok())
+                .filter(|f| f.root == RootToken::Mods)
+                .collect();
+        }
+    }
 }
 
 /// Fingerprint of what decides where a version's files go: its rules, the files kept on update and
@@ -2483,6 +2582,58 @@ fn settle(
             real.off_for = Some(by.clone());
             report.done.push(format!("off:{h}"));
             state.mods.insert(h.clone(), real);
+        }
+    }
+    // Someone else's copy of such a helper (VIctory Bogdy ships its own ViceHook.dll in mods) goes
+    // off too, and comes back on when the mod that stood in for it goes.
+    let copies: Vec<(TokenPath, String)> = state
+        .mods
+        .values()
+        .filter(|m| m.enabled)
+        .flat_map(|m| {
+            m.provides
+                .iter()
+                .flat_map(|p| p.files.iter().map(|f| (f.clone(), m.key.clone())))
+        })
+        .collect();
+    for (f, by) in &copies {
+        let key = f.to_string();
+        if state.owner_of(f).is_some()
+            || state
+                .foreign_off_for
+                .keys()
+                .any(|k| k.eq_ignore_ascii_case(&key))
+        {
+            continue;
+        }
+        let on = f.resolve(roots);
+        let off = off_path(&on);
+        if on.is_file() && !off.exists() {
+            tx.mv(&on, &off)?;
+            if !state.foreign_disabled.iter().any(|p| lower(p) == lower(f)) {
+                state.foreign_disabled.push(f.clone());
+            }
+            state.foreign_off_for.insert(key, by.clone());
+            report.foreign_off.push(f.file_name().to_string());
+        }
+    }
+    let back: Vec<String> = state
+        .foreign_off_for
+        .iter()
+        .filter(|(_, by)| !state.mods.get(*by).is_some_and(|m| m.enabled))
+        .map(|(p, _)| p.clone())
+        .collect();
+    for p in back {
+        state.foreign_off_for.remove(&p);
+        let Ok(f) = TokenPath::parse(&p) else {
+            continue;
+        };
+        let on = f.resolve(roots);
+        let off = off_path(&on);
+        if off.is_file() && !on.exists() && state.owner_of(&f).is_none() {
+            tx.mv(&off, &on)?;
+            state.foreign_disabled.retain(|x| lower(x) != lower(&f));
+            report.foreign_on.push(f.file_name().to_string());
         }
     }
     let needed: std::collections::BTreeSet<String> = state

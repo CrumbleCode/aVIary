@@ -47,6 +47,8 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     (r: Report | null) => [
       ...Object.entries(r?.moved_on ?? {}).map(([host, mods]) => t('dialogs.movedOn', { host, mods: mods.join(', ') })),
       ...(r?.moved_back?.length ? [t('dialogs.movedBack', { mods: r.moved_back.join(', ') })] : []),
+      ...(r?.foreign_off?.length ? [t('dialogs.ownOff', { files: r.foreign_off.join(', ') })] : []),
+      ...(r?.foreign_on?.length ? [t('dialogs.ownOn', { files: r.foreign_on.join(', ') })] : []),
     ],
     [t],
   )
@@ -93,9 +95,13 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     void api
       .refreshInstalled()
       .then((r) => {
-        if (!r.refreshed?.length) return
+        if (!r.refreshed?.length && !r.foreign_off?.length) return
         refresh({ catalog: false })
-        succeed(t('dialogs.refreshedTitle'), r, [t('dialogs.refreshedText', { mods: r.refreshed.join(', ') })])
+        succeed(
+          t('dialogs.refreshedTitle'),
+          r,
+          r.refreshed?.length ? [t('dialogs.refreshedText', { mods: r.refreshed.join(', ') })] : [],
+        )
       })
       .catch((e) => console.warn('refresh_installed', e))
   }, [active, installed.data, refresh, succeed, t])
@@ -127,10 +133,11 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         }
         // ViceHook mods moving onto VISE and ViceHook going off: said before, as a question.
         const hostLines = p.warnings.flatMap((w) =>
-          w.kind === 'host' && (w.off || w.loose.length)
+          w.kind === 'host' && (w.off || w.loose.length || w.own?.length)
             ? [
                 ...(w.mods.length ? [t('dialogs.hostText', { host: w.host, helper: w.helper, mods: w.mods.join(', ') })] : []),
                 ...(w.off ? [t('dialogs.hostOff', { host: w.host, helper: w.off })] : []),
+                ...(w.own?.length ? [t('dialogs.hostOwn', { host: w.host, files: w.own.join(', ') })] : []),
                 ...(w.loose.length ? [t('dialogs.hostLoose', { host: w.host, helper: w.helper, files: w.loose.join(', ') })] : []),
               ]
             : [],
