@@ -299,23 +299,38 @@ mod tests {
     #[test]
     fn tells_forks_with_the_same_exe_apart() {
         let t = tempfile::tempdir().unwrap();
-        let id = |name: &str, build_txt: Option<&str>| {
+        // larp-more-better ships its own launcher beside bin: v0.6.2 with BUILD.txt next to it, 0.7.0
+        // (renamed LarpMoreBetter) with BUILD.txt inside bin.
+        let id = |name: &str, launcher: bool| {
             let r = t.path().join(name);
             fs::create_dir_all(r.join("bin")).unwrap();
             fs::write(r.join("bin/larp.exe"), b"x").unwrap();
-            if let Some(b) = build_txt {
-                fs::write(r.join("BUILD.txt"), b).unwrap();
+            if launcher {
+                fs::write(r.join("larp-launcher.exe"), b"x").unwrap();
             }
             identify(&r.join("bin/larp.exe"), &builds()).unwrap()
         };
-        let lmb = id(
-            "renamed",
-            Some("larp-more-better v0.6.2 for Windows x64\r\nversion=v0.6.2"),
-        );
+        let lmb = id("renamed", true);
         assert_eq!(lmb.build_id, "larp-more-better");
         assert_eq!(lmb.label, "renamed (larp-more-better)");
-        assert_eq!(id("other", Some("larp v1.2.3")).build_id, "larpcity");
-        assert_eq!(id("bare", None).build_id, "larpcity");
+        assert_eq!(id("other", false).build_id, "larpcity");
+    }
+
+    #[test]
+    fn finds_victory_bogdy_versions_side_by_side() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("bybogdy");
+        for v in ["v2.6.0", "v2.7.0"] {
+            let d = r.join("VIctoryBogdy").join(v);
+            fs::create_dir_all(d.join("mods")).unwrap();
+            fs::write(d.join("victory-amd.exe"), b"x").unwrap();
+        }
+        let found = resolve_folder(&r, &builds());
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|f| f.build_id == "victory-bogdy"));
+        let b = builds();
+        let bogdy = b.iter().find(|x| x.id == "victory-bogdy").unwrap();
+        assert!(!bogdy.exe_files);
     }
 
     #[test]

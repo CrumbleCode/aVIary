@@ -220,7 +220,6 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::write(&exe, b"x").unwrap();
         fs::write(root.join("larp-launcher.exe"), b"x").unwrap();
-        fs::write(root.join("BUILD.txt"), b"larp-more-better v0.6.2").unwrap();
         let home = t.path().join("home");
         let mut config = AppConfig::default();
         let id = config.upsert_install(Install {
