@@ -379,6 +379,7 @@ fn vicehook_mods_move_onto_vise_and_vicehook_goes_off() {
         helper: "ViceHook".into(),
         mods: vec!["Kerosene".into()],
         off: Some("ViceHook".into()),
+        own: vec![],
         loose: vec!["Mine.asi".into()],
     }));
 
@@ -420,6 +421,7 @@ fn a_vicehook_mod_installed_while_vise_is_on_needs_no_vicehook() {
         helper: "ViceHook".into(),
         mods: vec!["Turf".into()],
         off: None,
+        own: vec![],
         loose: vec![],
     }));
     w.install("turf");
@@ -885,4 +887,108 @@ fn a_helper_that_is_off_for_vise_can_be_updated() {
         .plan_install(w2.t(), &w2.catalog, "vicehook", None)
         .unwrap();
     assert!(p.blocked.unwrap().contains("brings its own"));
+}
+
+/// VIctory Bogdy ships its own ViceHook.dll and Bogdy Menu in its mods folder. VISE's README: they must
+/// be off while VISE is on, or two ViceHooks run.
+#[test]
+fn a_build_s_own_vicehook_goes_off_while_vise_is_on() {
+    let w = World::new();
+    let bin = w.bin();
+    fs::write(bin.join("mods/ViceHook.dll"), b"bogdy vicehook").unwrap();
+    fs::write(bin.join("mods/BogdyMenu.asi"), b"bogdy menu").unwrap();
+    let before = snapshot(&w.root.join("Builds"));
+
+    // Said before.
+    let plan = w
+        .engine
+        .plan_install(w.t(), &w.catalog, "vise", None)
+        .unwrap();
+    assert!(plan.warnings.contains(&PlanWarning::Host {
+        host: "VISE".into(),
+        helper: "ViceHook".into(),
+        mods: vec![],
+        off: None,
+        own: vec!["ViceHook.dll".into()],
+        loose: vec!["BogdyMenu.asi".into()],
+    }));
+    let r = w.install("vise");
+    assert_eq!(r.foreign_off, ["ViceHook.dll"]);
+    assert_eq!(
+        fs::read(bin.join("mods/ViceHook.dll.off")).unwrap(),
+        b"bogdy vicehook"
+    );
+    assert!(!bin.join("mods/ViceHook.dll").exists());
+    assert_eq!(fs::read(bin.join("ViceHook.dll")).unwrap(), b"vise bridge");
+    // My mods shows it as switched off; switching it on by hand says why not.
+    let f = w.engine.foreign(w.t()).unwrap();
+    assert!(f.iter().any(|f| f.name == "ViceHook.dll" && !f.enabled));
+    let e = w
+        .engine
+        .set_foreign_enabled(w.t(), "{mods}/ViceHook.dll", true)
+        .unwrap_err();
+    assert!(e.to_string().contains("VISE is on"), "{e}");
+    // A ViceHook mod installed now runs on VISE, and needs no ViceHook.
+    w.install("kerosene");
+    assert!(bin.join("plugins/Kerosene.asi").is_file());
+    assert!(!w.engine.state(w.t()).unwrap().mods.contains_key("vicehook"));
+
+    // VISE off: Bogdy's own comes back, and Kerosene, with nothing else to run on, goes off.
+    let r = w
+        .engine
+        .set_enabled(w.t(), "vise", false, true, &[])
+        .unwrap();
+    assert_eq!(r.foreign_on, ["ViceHook.dll"]);
+    assert_eq!(
+        fs::read(bin.join("mods/ViceHook.dll")).unwrap(),
+        b"bogdy vicehook"
+    );
+    // On again, off again.
+    w.engine
+        .set_enabled(w.t(), "vise", true, false, &[])
+        .unwrap();
+    assert!(bin.join("mods/ViceHook.dll.off").is_file());
+    // Removing everything leaves the folder as it was, Bogdy's files on.
+    w.engine.uninstall(w.t(), "vise", true).unwrap();
+    assert_eq!(snapshot(&w.root.join("Builds")), before);
+    let st = w.engine.state(w.t()).unwrap();
+    assert!(st.foreign_off_for.is_empty() && st.foreign_disabled.is_empty());
+}
+
+#[test]
+fn vise_installed_by_0_1_8_switches_the_build_s_own_vicehook_off_at_start() {
+    let w = World::new();
+    let bin = w.bin();
+    fs::write(bin.join("mods/ViceHook.dll"), b"bogdy vicehook").unwrap();
+    w.install("vise");
+    // As 0.1.8 left it: the record does not know ViceHook's files, Bogdy's copy is on.
+    let p = w
+        .root
+        .join("aviary-home/state")
+        .join(format!("{}.json", w.install.id));
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+    v["mods"]["vise"]["provides"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("files");
+    v.as_object_mut().unwrap().remove("foreign_off_for");
+    v["foreign_disabled"] = serde_json::json!([]);
+    fs::write(&p, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    fs::rename(
+        bin.join("mods/ViceHook.dll.off"),
+        bin.join("mods/ViceHook.dll"),
+    )
+    .unwrap();
+
+    let r = w
+        .engine
+        .refresh_installed(w.t(), &w.catalog, &noop)
+        .unwrap();
+    assert_eq!(r.foreign_off, ["ViceHook.dll"]);
+    assert!(bin.join("mods/ViceHook.dll.off").is_file());
+    let r = w
+        .engine
+        .refresh_installed(w.t(), &w.catalog, &noop)
+        .unwrap();
+    assert!(r.foreign_off.is_empty());
 }

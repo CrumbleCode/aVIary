@@ -232,11 +232,14 @@ export function MyMods({
           {(() => {
             // While a mod runs ViceHook mods on its own copy (VISE), ViceHook is off and no longer loads
             // plugins placed by hand in the mods folder.
+            // The same for the game's own copy (VIctory Bogdy's ViceHook.dll).
             const host = Object.values(data.state.mods).find((m) => m.off_for && !m.enabled)
-            const by = host?.off_for ? data.state.mods[host.off_for] : undefined
+            const own = data.foreign.find((f) => f.off_for)
+            const by = host?.off_for ? data.state.mods[host.off_for]?.name : own?.off_for
+            const helper = host?.name ?? own?.name.replace(/\.dll$/i, '')
             const loose = data.foreign.filter((f) => f.enabled && /^\{mods\}\/[^/]+\.asi$/i.test(f.path))
-            return host && by && loose.length > 0 ? (
-              <p className="note">{t('dialogs.hostLoose', { host: by.name, helper: host.name, files: loose.map((f) => f.name).join(', ') })}</p>
+            return by && helper && loose.length > 0 ? (
+              <p className="note">{t('dialogs.hostLoose', { host: by, helper, files: loose.map((f) => f.name).join(', ') })}</p>
             ) : null
           })()}
           <ul className="mod-list">
@@ -245,7 +248,10 @@ export function MyMods({
                 
                 <div className="mod-row-main static">
                   <strong>{f.name}</strong>
-                  <span className="path">{f.path}</span>
+                  <span className="path">
+                    {f.path}
+                    {f.off_for ? ` · ${t('mymods.offFor', { host: f.off_for })}` : ''}
+                  </span>
                 </div>
                 <Toggle
                   checked={f.enabled}

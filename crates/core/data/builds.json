@@ -133,7 +133,6 @@
         "kind": "file",
         "path": "{exe}/PLAY.cmd"
       },
-      "exe_files": false,
       "no_mods_env": "BOGDY_NO_MODS"
     }
   ]

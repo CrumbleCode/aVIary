@@ -89,6 +89,10 @@ pub struct ProvideRecord {
     pub key: String,
     pub version: String,
     pub plugins: TokenPath,
+    /// The helper's own files in the mods folder (`{mods}/ViceHook.dll`). A copy placed there by
+    /// someone else, such as the one VIctory Bogdy ships, goes off while this mod is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TokenPath>,
 }
 
 /// The mod whose copy of a helper a mod runs on, and the folder its `{mods}` files moved to.
@@ -167,6 +171,10 @@ pub struct InstallState {
     /// Manually placed files aVIary switched off (renamed to `.off`).
     #[serde(default)]
     pub foreign_disabled: Vec<TokenPath>,
+    /// Of those, the ones switched off because a mod that is on brings its own copy (path -> that
+    /// mod's key). They come back on when it goes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub foreign_off_for: BTreeMap<String, String>,
     #[serde(default)]
     pub safe_mode: Option<SafeMode>,
     /// Folders aVIary created in the build (removed again once empty).
@@ -190,6 +198,7 @@ impl InstallState {
             mods: BTreeMap::new(),
             backups: vec![],
             foreign_disabled: vec![],
+            foreign_off_for: BTreeMap::new(),
             safe_mode: None,
             created_dirs: vec![],
             lists: vec![],

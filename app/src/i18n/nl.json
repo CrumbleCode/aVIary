@@ -238,7 +238,10 @@
     "offForText": "{{host}} staat aan en heeft een eigen {{mod}}, waar je {{mod}}-mods nu op draaien. Er kan er maar één in het spel draaien. Wil je {{mod}} zelf gebruiken, zet dan {{host}} uit: je {{mod}}-mods gaan dan terug.",
     "offForYes": "{{host}} uitzetten",
     "refreshedTitle": "Mods bijgewerkt",
-    "refreshedText": "De modlijst heeft veranderd hoe deze geïnstalleerd worden, dus aVIary heeft ze opnieuw neergezet: {{mods}}. Je instellingen blijven."
+    "refreshedText": "De modlijst heeft veranderd hoe deze geïnstalleerd worden, dus aVIary heeft ze opnieuw neergezet: {{mods}}. Je instellingen blijven.",
+    "hostOwn": "De eigen {{files}} van je game in de mods-map gaat uit zolang {{host}} aan staat, en weer aan als {{host}} weggaat.",
+    "ownOff": "De eigen {{files}} van je game staat uit zolang VISE aan staat: er kan maar één ViceHook draaien.",
+    "ownOn": "De eigen {{files}} van je game staat weer aan."
   },
   "errors": {
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",

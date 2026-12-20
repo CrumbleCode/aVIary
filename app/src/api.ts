@@ -189,6 +189,8 @@ export interface ForeignFile {
   name: string
   enabled: boolean
   size: number
+  /** Name of the mod (VISE) whose own copy runs instead. */
+  off_for?: string
 }
 
 export interface Problem {
@@ -227,7 +229,7 @@ export type PlanWarning =
   | { kind: 'unverified'; key: string; name: string; source: string }
   | { kind: 'hotkey'; key: string; name: string; other: string; hotkey: string }
   | { kind: 'foreign_file'; path: string }
-  | { kind: 'host'; host: string; helper: string; mods: string[]; off: string | null; loose: string[] }
+  | { kind: 'host'; host: string; helper: string; mods: string[]; off: string | null; own?: string[]; loose: string[] }
 
 export interface InstallPlan {
   steps: PlannedMod[]
@@ -247,6 +249,10 @@ export interface Report {
   moved_back?: string[]
   /** Mods placed again because their list entry changed. */
   refreshed?: string[]
+  /** The game's own copies of a helper switched off because a mod that is on brings its own (VISE). */
+  foreign_off?: string[]
+  /** Such copies switched back on. */
+  foreign_on?: string[]
 }
 
 export interface SourceView {
