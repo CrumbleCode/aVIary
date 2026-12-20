@@ -42,10 +42,9 @@
         "path": "{root}/larp-launcher.exe"
       },
       "detect": {
-        "marker": {
-          "path": "{root}/BUILD.txt",
-          "text": "larp-more-better"
-        }
+        "files_near_exe": [
+          "../larp-launcher.exe"
+        ]
       },
       "no_mods_env": "LARP_NO_MODS"
     },
@@ -116,6 +115,26 @@
         "victory.exe"
       ],
       "exe_files": false
+    },
+    {
+      "id": "victory-bogdy",
+      "name": "VIctory Bogdy",
+      "family": "victory",
+      "exe": [
+        "victory-amd.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "victory-amd.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/PLAY.cmd"
+      },
+      "exe_files": false,
+      "no_mods_env": "BOGDY_NO_MODS"
     }
   ]
 }
