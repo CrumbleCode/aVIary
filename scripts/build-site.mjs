@@ -51,7 +51,9 @@ const latest = (m) => {
   return [...(ok.length ? ok : all)].sort((a, b) => compareVersions(b.version, a.version) || String(b.released).localeCompare(String(a.released)))[0] || {}
 }
 
-const IMG_HOSTS = ['https://raw.githubusercontent.com/', 'https://user-images.githubusercontent.com/']
+const IMG_HOSTS = ['https://raw.githubusercontent.com/', 'https://user-images.githubusercontent.com/', 'https://git.gtahub.st/']
+// The site a mod's project lives on, for link texts: GitHub or e.g. git.gtahub.st.
+const siteOf = (m) => { try { const h = new URL(m.homepage).hostname; return h === 'github.com' ? 'GitHub' : h } catch { return 'GitHub' } }
 const pic = (m) => (m.images || []).find((u) => IMG_HOSTS.some((h) => u.startsWith(h)))
 const statusLabel = { works: 'Works with ', untested: 'Not yet tested with ', broken: "Doesn't work with " }
 const badges = (m, limit) => {
@@ -190,7 +192,7 @@ ${foot}
     : `the folder with ${exeOf(b)}`
   const releasePage = (m, v) => (v.asset?.url || '').replace(/\/releases\/download\/([^/]+)\/[^/]+$/, '/releases/tag/$1') || m.homepage || '#'
   const manual = (m, v) => {
-    if (v.installer?.file) return `<p>Download ${code(v.asset?.url?.split('/').pop() || 'the release')} from the <a href="${esc(releasePage(m, v))}">author's GitHub release</a>, close the game and run ${code(v.installer.file.split('/').pop())}. It's the author's own installer.</p>`
+    if (v.installer?.file) return `<p>Download ${code(v.asset?.url?.split('/').pop() || 'the release')} from the <a href="${esc(releasePage(m, v))}">author's release</a>, close the game and run ${code(v.installer.file.split('/').pop())}. It's the author's own installer.</p>`
     const rules = (v.install || []).filter((r, i, all) => !all.slice(0, i).some((o) => o.from.endsWith('/**') && o.to === r.to.slice(0, o.to.length) && r.from.startsWith(o.from.slice(0, -2))))
     if (!rules.length) return ''
     const where = (to) => {
@@ -208,7 +210,7 @@ ${foot}
       ? `<ul>${builds.map((b) => `<li>${esc(b.name)}: ${[...used].map((d) => (used.size > 1 ? `${d === 'mods' ? 'mods folder' : 'program folder'}: ` : '') + dirText(b, d)).join('; ')}</li>`).join('')}</ul>`
       : ''
     return `<ol class="list">
-<li>Download ${zip ? `${code(zip)}${mb}` : 'the release'} from the <a href="${esc(releasePage(m, v))}">author's GitHub release</a>.${v.asset?.sha256 ? ` Its SHA-256 should be <code class="hash">${esc(v.asset.sha256)}</code>.` : ''}</li>
+<li>Download ${zip ? `${code(zip)}${mb}` : 'the release'} from the <a href="${esc(releasePage(m, v))}">author's release</a>.${v.asset?.sha256 ? ` Its SHA-256 should be <code class="hash">${esc(v.asset.sha256)}</code>.` : ''}</li>
 <li>Close the game.</li>
 <li>From the zip, copy:<ul>${rules.map((r) => `<li>${what(r.from)} to ${where(r.to)}</li>`).join('')}</ul></li>
 ${folders ? `<li>${used.size > 1 ? 'Where those folders are' : used.has('mods') ? 'Where the mods folder is' : "Where the game program's folder is"}:${folders}</li>` : ''}
@@ -235,7 +237,7 @@ ${folders ? `<li>${used.size > 1 ? 'Where those folders are' : used.has('mods') 
 <p class="by">GTA 6 (GTA VI) ${kindName(m)} for PC by ${esc(m.author || '?')}</p>
 ${badges(m)}
 <p class="lead">${esc(m.summary?.en || '')}</p>
-<p class="actions"><a class="btn btn-acc" href="../../open/?mod=${encodeURIComponent(m.id)}" rel="nofollow">Install with aVIary</a> <a class="btn btn-ghost" href="${esc(m.homepage || '#')}">Source on GitHub</a></p>
+<p class="actions"><a class="btn btn-acc" href="../../open/?mod=${encodeURIComponent(m.id)}" rel="nofollow">Install with aVIary</a> <a class="btn btn-ghost" href="${esc(m.homepage || '#')}">Project on ${esc(siteOf(m))}</a></p>
 ${pics.length ? `<div class="pics">${pics.map((p, i) => `<img src="${esc(p)}" alt="${esc(m.name)}, screenshot ${i + 1}"${i ? ' loading="lazy"' : ''}>`).join('')}</div>` : ''}
 ${m.description?.en ? `<h2>About</h2>\n${paras(m.description.en)}` : ''}
 <h2>How to install ${esc(m.name)} on GTA 6 PC</h2>
@@ -245,7 +247,7 @@ ${m.description?.en ? `<h2>About</h2>\n${paras(m.description.en)}` : ''}
 <li>Open ${esc(m.name)} in Discover, or use the <a href="../../open/?mod=${encodeURIComponent(m.id)}" rel="nofollow">install link</a>.</li>
 <li>Click Install. aVIary puts the files in the right folder for your build${needs ? ` and also installs what the mod needs: ${needs}` : ''}, and checks the download against the file that was reviewed. Uninstall takes the same files out again.</li>
 </ol>
-${manual(m, v) ? `<h3>By hand</h3>\n${needs ? `<p>Install ${needs} first.</p>\n` : ''}${manual(m, v)}` : `<p>To do it by hand, follow the author's instructions on <a href="${esc(m.homepage || '#')}">GitHub</a>.</p>`}
+${manual(m, v) ? `<h3>By hand</h3>\n${needs ? `<p>Install ${needs} first.</p>\n` : ''}${manual(m, v)}` : `<p>To do it by hand, follow the author's instructions on <a href="${esc(m.homepage || '#')}">${esc(siteOf(m))}</a>.</p>`}
 <p class="small">More help, and what to do when the game crashes, in the <a href="../../guide/">guide</a>.</p>
 ${m.how_to_use?.en ? `<h2>How to use ${esc(m.name)}</h2>\n${paras(m.how_to_use.en)}` : ''}
 <h2>Details</h2>
@@ -273,7 +275,7 @@ ${related.length ? `<h2>Similar mods</h2>\n<ul class="list">${related.map((o) =>
     description: `${mods.length} free, open-source GTA 6 (GTA VI) mods for PC: gameplay, characters, vehicles, radio, co-op, trainers and tools. Checked by a person, installed with one click.`,
     body: `<p class="crumbs small"><a href="../">aVIary</a> / GTA 6 mods</p>
 <h1>GTA 6 mods for PC</h1>
-<p>All ${mods.length} mods in aVIary's list, most popular first. The source of every mod is public on GitHub, and a person looked at it before it went in. <a href="../#mods">Search and filter</a> them on the front page, or read <a href="../guide/">how to install GTA 6 mods</a>.</p>
+<p>All ${mods.length} mods in aVIary's list, most popular first. Every download comes from its author's own release, and a person looked at each mod before it went in. <a href="../#mods">Search and filter</a> them on the front page, or read <a href="../guide/">how to install GTA 6 mods</a>.</p>
 <p>${groups.map(([c, name, l]) => `<a href="#${c}">${esc(name)}</a> (${l.length})`).join(' · ')}</p>
 ${groups.map(([c, name, l]) => `<h2 id="${c}">${esc(name)}</h2>\n<ul class="list">${l.map((m) => item(m, '')).join('\n')}</ul>`).join('\n')}`,
   }))

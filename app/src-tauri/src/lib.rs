@@ -788,15 +788,14 @@ async fn open_mods_folder(handle: AppHandle, app: AppState<'_>) -> Res<()> {
         .map_err(|e| UiError::from(e.to_string()))
 }
 
-/// Opens a web page. Only GitHub links, so content from mod lists cannot open arbitrary sites.
+/// Opens a web page. Only the hosts mods come from (GitHub and the trusted Gitea hosts), so
+/// content from mod lists cannot open arbitrary sites.
 #[tauri::command]
 fn open_link(handle: AppHandle, url: String) -> Res<()> {
-    if !(url.starts_with("https://github.com/")
-        || url.starts_with("https://raw.githubusercontent.com/"))
-    {
+    if !aviary_core::forge::trusted_web(&url) {
         return Err(UiError {
             kind: "invalid".into(),
-            detail: "only GitHub links can be opened".into(),
+            detail: "only links to GitHub and the mod hosts aVIary knows can be opened".into(),
         });
     }
     handle

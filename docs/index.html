@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https://raw.githubusercontent.com; connect-src https://raw.githubusercontent.com https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https://raw.githubusercontent.com https://git.gtahub.st; connect-src https://raw.githubusercontent.com https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>aVIary - GTA 6 mod manager for PC (GTA VI)</title>
 <meta name="description" content="Free, open-source mod manager for GTA 6 (GTA VI) on PC. Installs mods from a reviewed list, turns them on and off, and removes them cleanly. Works with LarpCity, VODKA, Darner, VIctory and Clancy.">
@@ -228,7 +228,7 @@
   <h2><a href="#safety">#</a> Is it safe?</h2>
   <p>aVIary only installs from the list above, plus any sources you added yourself. For the list:</p>
   <ul class="list">
-    <li>every mod is open source and the download comes from the author's own GitHub release</li>
+    <li>the download comes from the author's own release, on GitHub or git.gtahub.st, and almost every mod is open source (a mod page says so when it isn't)</li>
     <li>each mod gets added through a pull request, and a maintainer looks at it before merging</li>
     <li>the list is signed, and the app won't use a list with a bad signature</li>
     <li>every download has its SHA-256 in the list. If the author swaps the file later, aVIary refuses it</li>
@@ -241,8 +241,8 @@
 <section id="modders">
   <h2><a href="#modders">#</a> Add your mod</h2>
   <p>Mods get in through a pull request on <a href="https://github.com/CrumbleCode/aVIary-registry">aVIary-registry</a>. You add one JSON file that says where your release zip is and where the files go. CI downloads the zip and checks the hash and every path, then a maintainer tests it and merges. Don't feel like writing JSON? Use the <a href="https://github.com/CrumbleCode/aVIary-registry/issues/new/choose">Submit a mod</a> form and we'll write it.</p>
-  <p>Requirements: the source is on GitHub, there's a release with a zip, and there's a license. Entries from outside the maintainers can only copy files. Running a program, an installer or editing an ini needs a maintainer to add it.</p>
-  <p>After that you don't need to do anything for updates. When you publish a new GitHub release, a bot picks it up within a day and puts it up for review.</p>
+  <p>Requirements: the project is on GitHub or git.gtahub.st with a release zip, a license and public source (maintainers can make an exception for a well-known mod). Entries from outside the maintainers can only copy files. Running a program, an installer or editing an ini needs a maintainer to add it.</p>
+  <p>After that you don't need to do anything for updates. When you publish a new release, a bot picks it up within a day and puts it up for review.</p>
   <h3>Install button for your README</h3>
   <p>Replace <code>YOUR-MOD-ID</code> with the id from your JSON file. The link opens your mod in aVIary. It doesn't install anything by itself.</p>
   <div class="snippet">

@@ -1,5 +1,5 @@
 // aVIary site: live mod list (Discover), latest release + changelog, the four small demos.
-// No cookies or analytics. Requests: the public mod list (raw.githubusercontent.com)
+// No cookies or analytics. Requests: the public mod list (raw.githubusercontent.com), mod pictures (GitHub, git.gtahub.st)
 // and the public releases of the app (api.github.com).
 (function () {
   'use strict';
@@ -65,7 +65,7 @@
   // ---- available mods: a Discover screen like the app's ----
   var CATS = { gameplay: 'Gameplay', characters: 'Characters', vehicles: 'Vehicles', music: 'Music & radio', camera: 'Camera', coop: 'Co-op', menus: 'Trainers', tools: 'Tools' };
   var GLOWS = ['#5cb8ff', '#9b7bff', '#ffb547', '#3ddc97', '#2ee6d6'];
-  var IMG_HOSTS = ['https://raw.githubusercontent.com/', 'https://user-images.githubusercontent.com/'];
+  var IMG_HOSTS = ['https://raw.githubusercontent.com/', 'https://user-images.githubusercontent.com/', 'https://git.gtahub.st/'];
   var mods = [], byId = {}, buildNames = {}, cat = '', PER_PAGE = 12, page = 0;
 
   // The highest version, as the app picks it: numbers count as numbers, 1.0.0-beta comes before 1.0.0.
@@ -288,7 +288,8 @@
     var log = plain(en(v.changelog));
     if (log) sec('New in ' + v.version, log.length > 700 ? log.slice(0, 700).replace(/\s+\S*$/, '') + ' …' : log);
     side.appendChild(openLink(m, 'btn btn-acc', 'Install with aVIary'));
-    var gh = el('a', 'btn btn-ghost', 'Source on GitHub'); gh.href = m.homepage || '#'; gh.rel = 'noopener'; side.appendChild(gh);
+    var site = 'GitHub'; try { var h = new URL(m.homepage).hostname; if (h !== 'github.com') site = h; } catch (e) {}
+    var gh = el('a', 'btn btn-ghost', 'Project on ' + site); gh.href = m.homepage || '#'; gh.rel = 'noopener'; side.appendChild(gh);
     var dl = el('dl');
     var row = function (k, val) { if (!val) return; dl.appendChild(el('dt', null, k)); dl.appendChild(el('dd', null, val)); };
     row('Builds', Object.keys(v.builds || {}).map(function (b) { return buildNames[b] || b; }).join(', '));

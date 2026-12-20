@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::archive;
 use crate::crypto::sha256_file;
+use crate::forge::{self, Repo};
 use crate::model::{BuildsFile, ModEntry, SCHEMA};
 use crate::paths::TokenPath;
 use crate::rules;
@@ -96,10 +97,11 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
     if m.author.trim().is_empty() {
         p.push("author is empty".into());
     }
-    if github_owner_repo(&m.homepage).is_none() {
+    if Repo::parse(&m.homepage).is_none() {
         p.push(format!(
-            "homepage '{}' must be a https://github.com/<owner>/<repo> link",
-            m.homepage
+            "homepage '{}' must be a https://github.com/<owner>/<repo> link (or a project on {})",
+            m.homepage,
+            forge::GITEA_HOSTS.join(", ")
         ));
     }
     if m.license.trim().is_empty() {
@@ -109,9 +111,15 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
         p.push("summary needs English text ('en')".into());
     }
     for img in &m.images {
-        if !IMAGE_HOSTS.iter().any(|h| img.starts_with(h)) {
+        // Release files redirect to a storage host the app does not load pictures from.
+        if img.contains("/releases/download/") {
             p.push(format!(
-                "image '{img}' must be on raw.githubusercontent.com (a file in the repository)"
+                "image '{img}' is a release file; use a file in the repository"
+            ));
+        } else if !IMAGE_HOSTS.iter().any(|h| img.starts_with(h)) {
+            p.push(format!(
+                "image '{img}' must be a file in the repository (raw.githubusercontent.com or {})",
+                forge::GITEA_HOSTS.join(", ")
             ));
         }
     }
@@ -129,7 +137,7 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
         p.push("needs at least one version".into());
     }
     let mut versions = HashSet::new();
-    let owner_repo = github_owner_repo(&m.homepage);
+    let home = Repo::parse(&m.homepage);
     for v in &m.versions {
         let tag = format!("version {}", v.version);
         if !versions.insert(&v.version) {
@@ -138,11 +146,11 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
         if !v.asset.url.starts_with("https://") {
             p.push(format!("{tag}: asset url must be https"));
         }
-        if let Some((owner, repo)) = &owner_repo {
+        if let Some(home) = &home {
+            let (owner, repo) = (&home.owner, &home.name);
             // A release file, or the source zip of a tag (for script mods that publish no zip).
             let url = v.asset.url.to_lowercase();
-            let release =
-                format!("https://github.com/{owner}/{repo}/releases/download/").to_lowercase();
+            let release = home.release_downloads().to_lowercase();
             let tag_zip =
                 format!("https://github.com/{owner}/{repo}/archive/refs/tags/").to_lowercase();
             // A repository without releases: the zip of one exact commit (it never changes).
@@ -151,12 +159,12 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
                 .strip_prefix(&commit_zip)
                 .and_then(|r| r.strip_suffix(".zip"))
                 .is_some_and(|sha| sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()));
-            if !url.starts_with(&release)
-                && !(url.starts_with(&tag_zip) && url.ends_with(".zip"))
-                && !is_commit_zip
-            {
+            let source_zip = home.is_github()
+                && ((url.starts_with(&tag_zip) && url.ends_with(".zip")) || is_commit_zip);
+            if !url.starts_with(&release) && !source_zip {
                 p.push(format!(
-                    "{tag}: asset must be a release download from {owner}/{repo}"
+                    "{tag}: asset must be a release download from {}",
+                    home.label()
                 ));
             }
         }
@@ -398,6 +406,7 @@ fn check_extras(p: &mut Problems, tag: &str, v: &crate::model::ModVersion) {
 pub const IMAGE_HOSTS: &[&str] = &[
     "https://raw.githubusercontent.com/",
     "https://user-images.githubusercontent.com/",
+    "https://git.gtahub.st/",
 ];
 
 /// Extra rules for entries a mod author submits (not a curator): files only, all of them
@@ -505,5 +514,74 @@ mod extra_tests {
         assert!(!is_pinned_package(&format!(
             "git+https://x/y==1 --hash=sha256:{h}"
         )));
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::check_entry;
+    use crate::model::ModEntry;
+
+    fn entry(home: &str, url: &str, image: &str) -> ModEntry {
+        serde_json::from_value(serde_json::json!({
+            "schema": 1, "id": "homestead", "name": "Homestead", "author": "seven",
+            "homepage": home, "license": "Proprietary", "kind": "mod",
+            "summary": {"en": "Buy homes."}, "images": [image],
+            "versions": [{
+                "version": "0.2.0", "released": "2026-12-19",
+                "asset": {"url": url, "sha256": "a".repeat(64), "size": 10},
+                "install": [{"from": "homestead.dll", "to": "{mods}/"}]
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn gtahub_projects_are_accepted() {
+        let home = "https://git.gtahub.st/seven/homestead";
+        let ok = entry(
+            home,
+            "https://git.gtahub.st/seven/homestead/releases/download/v0.2.0/Homestead.zip",
+            "https://git.gtahub.st/seven/homestead/raw/branch/main/assets/a.png",
+        );
+        assert!(
+            check_entry(&ok, &[], None).is_empty(),
+            "{:?}",
+            check_entry(&ok, &[], None)
+        );
+        let other_repo = entry(
+            home,
+            "https://git.gtahub.st/someone/else/releases/download/v0.2.0/Homestead.zip",
+            "https://git.gtahub.st/seven/homestead/raw/branch/main/assets/a.png",
+        );
+        assert!(
+            check_entry(&other_repo, &[], None)
+                .iter()
+                .any(|p| p.contains("release download"))
+        );
+        // GitHub's source zips are not taken from other hosts.
+        let archive = entry(
+            home,
+            "https://git.gtahub.st/seven/homestead/archive/refs/tags/v0.2.0.zip",
+            "https://git.gtahub.st/seven/homestead/raw/branch/main/assets/a.png",
+        );
+        assert!(!check_entry(&archive, &[], None).is_empty());
+        let unknown = entry(
+            "https://gitlab.com/seven/homestead",
+            "https://gitlab.com/seven/homestead/releases/download/v0.2.0/Homestead.zip",
+            "https://gitlab.com/seven/homestead/raw/a.png",
+        );
+        let p = check_entry(&unknown, &[], None);
+        assert!(p.iter().any(|p| p.contains("homepage")) && p.iter().any(|p| p.contains("image")));
+        let release_image = entry(
+            home,
+            "https://git.gtahub.st/seven/homestead/releases/download/v0.2.0/Homestead.zip",
+            "https://git.gtahub.st/seven/homestead/releases/download/v0.2.0/phone.jpg",
+        );
+        assert!(
+            check_entry(&release_image, &[], None)
+                .iter()
+                .any(|p| p.contains("release file"))
+        );
     }
 }

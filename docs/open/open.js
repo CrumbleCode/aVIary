@@ -18,7 +18,7 @@
         title.textContent = m.name;
         what.textContent = (m.summary && (m.summary.en || '')) + ' By ' + m.author + '.';
         var img = (m.images || [])[0];
-        if (img && img.indexOf('https://raw.githubusercontent.com/') === 0) {
+        if (img && (img.indexOf('https://raw.githubusercontent.com/') === 0 || img.indexOf('https://git.gtahub.st/') === 0)) {
           var shot = document.getElementById('shot');
           shot.src = img;
           shot.hidden = false;
