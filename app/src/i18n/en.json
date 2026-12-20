@@ -241,7 +241,12 @@
     "refreshedText": "The mod list changed how these are installed, so aVIary put them in place again: {{mods}}. Your settings stay.",
     "hostOwn": "Your game's own {{files}} in the mods folder is switched off while {{host}} is on, and comes back on when {{host}} goes.",
     "ownOff": "Your game's own {{files}} is off while VISE is on: only one ViceHook can run.",
-    "ownOn": "Your game's own {{files}} is back on."
+    "ownOn": "Your game's own {{files}} is back on.",
+    "updatedOffFor": "{{mod}} stays off while {{host}} is on, and comes back on when {{host}} goes.",
+    "updatedOff": "{{mod}} stays off. Switch it on in My mods when you want to use it.",
+    "ownOffForTitle": "Your game's own {{file}} is off while {{host}} is on",
+    "ownOffForText": "{{host}} has its own ViceHook, and only one can run in the game. To use your game's own {{file}} again, switch {{host}} off: {{file}} then comes back on by itself.",
+    "hostTitleOwn": "{{host}} brings its own {{helper}}"
   },
   "errors": {
     "game_running": "Your game is still open. Close it first, then we'll continue.",

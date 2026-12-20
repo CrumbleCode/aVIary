@@ -173,7 +173,7 @@ export interface InstalledMod {
   extras?: ExtraRecord[]
   /** Set while it runs on another mod's copy of a helper (a ViceHook mod on VISE). */
   host?: { key: string; helper: string }
-  provides?: { key: string; version: string }[]
+  provides?: { key: string; version: string; files?: string[] }[]
   /** Set on a helper switched off because this mod brings its own copy of it (ViceHook for VISE). */
   off_for?: string
 }

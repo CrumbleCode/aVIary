@@ -256,12 +256,14 @@ export function MyMods({
                 <Toggle
                   checked={f.enabled}
                   label={f.name}
-                  onChange={(on) =>
+                  onChange={(on) => {
+                    const host = on && f.off_for ? Object.values(data.state.mods).find((m) => m.name === f.off_for) : undefined
+                    if (host) return flow.ownOffFor(f.name, host.key, host.name)
                     void api
                       .setForeignEnabled(f.path, on)
                       .then(() => refresh())
                       .catch((e) => flow.run('', () => Promise.reject(e)))
-                  }
+                  }}
                 />
               </li>
             ))}

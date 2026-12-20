@@ -157,9 +157,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         const askDeps = (disableFirst: string[]) => {
           const deps = toDo.filter((s) => s.dependency)
           if (deps.length === 0 && hostLines.length === 0) return void apply(disableFirst)
+          const hostWarn = p.warnings.find((w) => w.kind === 'host')
           setStep({
             kind: 'confirm',
-            title: deps.length ? t('dialogs.depTitle') : t('dialogs.hostTitle'),
+            title: deps.length
+              ? t('dialogs.depTitle')
+              : hostWarn && hostWarn.mods.length === 0
+                ? t('dialogs.hostTitleOwn', { host: hostWarn.host, helper: hostWarn.helper })
+                : t('dialogs.hostTitle'),
             text: [
               ...(deps.length ? [t('dialogs.depText', { mod: name, helpers: deps.map((d) => d.name).join(', ') })] : []),
               ...hostLines,
@@ -236,6 +241,15 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           (m) => m.enabled && !m.host && m.kind !== 'framework' && m.requires.some((r) => provided.includes(r)),
         )
         const real = provided.map((k) => mods[k]).filter((m) => m?.enabled)
+        // The game's own copy of that helper (VIctory Bogdy's ViceHook.dll) goes off too, and the files
+        // placed by hand that it loaded stop loading.
+        const helperFiles = enabled ? (me?.provides ?? []).flatMap((p) => p.files ?? []).map((f) => f.toLowerCase()) : []
+        const foreign = installed.data?.foreign ?? []
+        const own = foreign.filter((f) => f.enabled && helperFiles.includes(f.path.toLowerCase()))
+        const loose =
+          real.length || own.length
+            ? foreign.filter((f) => f.enabled && /^\{mods\}\/[^/]+\.asi$/i.test(f.path)).map((f) => f.name)
+            : []
         if (host) {
           setStep({
             kind: 'confirm',
@@ -244,15 +258,18 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             yes: t('dialogs.offForYes', { host: host.name }),
             then: () => ask(host.key, host.name, false),
           })
-        } else if (moving.length || real.length) {
+        } else if (moving.length || real.length || own.length) {
+          const helperName = real[0]?.name ?? 'ViceHook'
           setStep({
             kind: 'confirm',
-            title: t('dialogs.hostTitle'),
+            title: moving.length ? t('dialogs.hostTitle') : t('dialogs.hostTitleOwn', { host: name, helper: helperName }),
             text: [
               ...(moving.length
-                ? [t('dialogs.hostText', { host: name, helper: real[0]?.name ?? provided[0], mods: moving.map((m) => m.name).join(', ') })]
+                ? [t('dialogs.hostText', { host: name, helper: helperName, mods: moving.map((m) => m.name).join(', ') })]
                 : []),
               ...real.map((r) => t('dialogs.hostOff', { host: name, helper: r.name })),
+              ...(own.length ? [t('dialogs.hostOwn', { host: name, files: own.map((f) => f.name).join(', ') })] : []),
+              ...(loose.length ? [t('dialogs.hostLoose', { host: name, helper: helperName, files: loose.join(', ') })] : []),
             ],
             yes: t('dialogs.hostYes'),
             then: () => withSafety(() => go(false)),
@@ -280,13 +297,22 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     (key: string, name: string, version?: string, restored = false) => {
       const go = () => {
         void (async () => {
+          // A mod that is off stays off: no "press F4", but why it is off (ViceHook while VISE is on).
+          const mods = installed.data?.state.mods ?? {}
+          const before = mods[key]
           const r = await exec(t('dialogs.installing', { mod: name }), () => api.updateMod(key, version), go)
-          if (r) succeed(restored ? t('dialogs.restored', { mod: name, version }) : t('dialogs.updated', { mod: name }), r, [], { [key]: name })
+          if (!r) return
+          const title = restored ? t('dialogs.restored', { mod: name, version }) : t('dialogs.updated', { mod: name })
+          if (before && !before.enabled) {
+            const host = before.off_for ? mods[before.off_for]?.name : undefined
+            const why = host ? t('dialogs.updatedOffFor', { mod: name, host }) : t('dialogs.updatedOff', { mod: name })
+            succeed(title, { ...r, how_to_use: {} }, [why])
+          } else succeed(title, r, [], { [key]: name })
         })()
       }
       go()
     },
-    [exec, t, succeed],
+    [exec, t, succeed, installed.data],
   )
 
   const restorePrevious = useCallback(
@@ -359,9 +385,21 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [refresh, close, fail],
   )
 
+  const ownOffFor = useCallback(
+    (file: string, hostKey: string, hostName: string) =>
+      setStep({
+        kind: 'confirm',
+        title: t('dialogs.ownOffForTitle', { file, host: hostName }),
+        text: [t('dialogs.ownOffForText', { file, host: hostName })],
+        yes: t('dialogs.offForYes', { host: hostName }),
+        then: () => setEnabled(hostKey, hostName, false),
+      }),
+    [t, setEnabled],
+  )
+
   const value = useMemo(
-    () => ({ install, setEnabled, update, restorePrevious, remove, run }),
-    [install, setEnabled, update, restorePrevious, remove, run],
+    () => ({ install, setEnabled, update, restorePrevious, remove, run, ownOffFor }),
+    [install, setEnabled, update, restorePrevious, remove, run, ownOffFor],
   )
 
   return (

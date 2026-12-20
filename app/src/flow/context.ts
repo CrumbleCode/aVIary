@@ -8,6 +8,8 @@ export interface FlowApi {
   restorePrevious: (key: string, name: string) => void
   remove: (key: string, name: string) => void
   run: (label: string, action: () => Promise<unknown>, done?: string) => void
+  /** The game's own copy of a helper (Bogdy's ViceHook.dll) is off for a mod's copy: say why, offer to switch that mod off. */
+  ownOffFor: (file: string, hostKey: string, hostName: string) => void
 }
 
 export const FlowCtx = createContext<FlowApi | null>(null)
