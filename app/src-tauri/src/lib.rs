@@ -411,6 +411,21 @@ async fn update_mod(
     .await
 }
 
+/// Places installed versions again whose list entry changed (run once per install after start).
+#[tauri::command]
+async fn refresh_installed(handle: AppHandle, app: AppState<'_>) -> Res<Report> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, false);
+        let s = lock(&app.session);
+        let builds = cat.builds.clone();
+        let t = s.target(&builds, None)?;
+        let progress = progress_emitter(handle);
+        Ok(s.engine.refresh_installed(t, &cat, &progress)?)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn previous_version(app: AppState<'_>, key: String) -> Res<Option<String>> {
     let app = app.inner().clone();
@@ -1104,6 +1119,7 @@ pub fn run() {
             apply,
             set_enabled,
             update_mod,
+            refresh_installed,
             previous_version,
             uninstall,
             launch_program,

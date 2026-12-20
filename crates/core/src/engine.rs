@@ -19,8 +19,8 @@ use crate::net::{Http, Progress};
 use crate::paths::{DataDirs, RootToken, Roots, TokenPath};
 use crate::rules::{self, Placement};
 use crate::state::{
-    BackupRecord, FileRecord, IniRecord, InstallState, InstalledMod, InstallerRecord,
-    ProgramRecord, SafeMode, off_path, parked_path,
+    BackupRecord, FileRecord, HostRecord, IniRecord, InstallState, InstalledMod, InstallerRecord,
+    ProgramRecord, ProvideRecord, SafeMode, off_path, parked_path,
 };
 use crate::tx::{self, Recovery, Tx};
 
@@ -134,6 +134,15 @@ pub enum PlanWarning {
     ForeignFile {
         path: String,
     },
+    /// `host` brings its own copy of `helper`: `mods` run on it, and `off` (the helper itself) goes off.
+    /// `loose`: files placed by hand in the mods folder that the helper loaded, and that stop loading.
+    Host {
+        host: String,
+        helper: String,
+        mods: Vec<String>,
+        off: Option<String>,
+        loose: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -156,6 +165,15 @@ pub struct Report {
     /// Mods whose own installer must run now (the app starts it and waits).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub run_installers: Vec<String>,
+    /// Mods that moved onto another mod's copy of a helper, by that mod's name (ViceHook mods onto VISE).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moved_on: BTreeMap<String, Vec<String>>,
+    /// Mods that moved back from such a copy to the helper itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved_back: Vec<String>,
+    /// Mods placed again because their entry in the list changed (`refresh_installed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refreshed: Vec<String>,
 }
 
 /// A program aVIary may start for the user, checked against what was installed.
@@ -265,26 +283,120 @@ impl Engine {
         version: Option<&str>,
     ) -> Result<InstallPlan> {
         let state = self.state(t)?;
-        let mut plan = InstallPlan {
-            steps: vec![],
-            conflicts: vec![],
-            warnings: vec![],
-            blocked: None,
-        };
         let root = catalog
             .get(key)
             .ok_or_else(|| Error::NotFound(key.into()))?;
-        let mut visiting = HashSet::new();
-        self.plan_one(
-            t,
-            catalog,
-            &state,
-            root,
-            version,
-            false,
-            &mut plan,
-            &mut visiting,
-        )?;
+        // Copies of helpers that mods bring (VISE's ViceHook): those that are on, and those this plan
+        // installs or switches on. A helper with such a copy is not installed for the mods that need it.
+        let mut stand_ins = state_stand_ins(&state);
+        let mut pass = 0;
+        let mut plan = loop {
+            let mut plan = InstallPlan {
+                steps: vec![],
+                conflicts: vec![],
+                warnings: vec![],
+                blocked: None,
+            };
+            let mut visiting = HashSet::new();
+            self.plan_one(
+                t,
+                catalog,
+                &state,
+                root,
+                version,
+                false,
+                &stand_ins,
+                &mut plan,
+                &mut visiting,
+            )?;
+            let before = stand_ins.len();
+            for s in &plan.steps {
+                let Some(v) = catalog
+                    .get(&s.key)
+                    .and_then(|cm| cm.entry.version(&s.version).map(|v| (cm, v)))
+                else {
+                    continue;
+                };
+                for p in &v.1.provides {
+                    let k = helper_key(&v.0.source_id, &p.id);
+                    if !stand_ins.iter().any(|x| x.helper == k) {
+                        stand_ins.push(StandIn {
+                            helper: k,
+                            version: p.version.clone(),
+                            host: v.0.entry.name.clone(),
+                        });
+                    }
+                }
+            }
+            if pass == 1 || stand_ins.len() == before {
+                break plan;
+            }
+            pass += 1;
+        };
+        if let Some(si) = stand_ins.iter().find(|x| x.helper == root.key) {
+            plan.blocked = Some(format!(
+                "{} is on and brings its own {}; switch {} off to use {} on its own",
+                si.host, root.entry.name, si.host, root.entry.name
+            ));
+        }
+        for si in &stand_ins {
+            let helper = catalog
+                .get(&si.helper)
+                .map(|c| c.entry.name.clone())
+                .unwrap_or_else(|| si.helper.clone());
+            let mut mods: Vec<String> = plan
+                .steps
+                .iter()
+                .filter(|s| s.action != Action::Nothing)
+                .filter_map(|s| catalog.get(&s.key))
+                .filter(|cm| {
+                    cm.entry
+                        .requires
+                        .iter()
+                        .any(|r| helper_key(&cm.source_id, &r.id) == si.helper)
+                })
+                .map(|cm| cm.entry.name.clone())
+                .collect();
+            mods.extend(
+                state
+                    .mods
+                    .values()
+                    .filter(|m| m.enabled && m.host.is_none() && m.requires.contains(&si.helper))
+                    .filter(|m| movable(m.files.iter().map(|f| &f.path)))
+                    .map(|m| m.name.clone()),
+            );
+            mods.sort();
+            mods.dedup();
+            let off = state
+                .mods
+                .get(&si.helper)
+                .filter(|m| m.enabled)
+                .map(|m| m.name.clone());
+            // The helper loaded plugins placed by hand beside it; once it is off, they stop loading.
+            let loose: Vec<String> = if off.is_some() {
+                self.foreign(t)?
+                    .into_iter()
+                    .filter(|f| {
+                        f.enabled
+                            && f.path.starts_with("{mods}/")
+                            && !f.path["{mods}/".len()..].contains('/')
+                            && f.name.to_lowercase().ends_with(".asi")
+                    })
+                    .map(|f| f.name)
+                    .collect()
+            } else {
+                vec![]
+            };
+            if !mods.is_empty() || off.is_some() {
+                plan.warnings.push(PlanWarning::Host {
+                    host: si.host.clone(),
+                    helper,
+                    mods,
+                    off,
+                    loose,
+                });
+            }
+        }
 
         // Conflicts: claimed files and literal targets against mods that are on and not being replaced.
         let planned: HashSet<&str> = plan.steps.iter().map(|s| s.key.as_str()).collect();
@@ -382,6 +494,7 @@ impl Engine {
         cm: &'c CatalogMod,
         version: Option<&str>,
         dependency: bool,
+        stand_ins: &[StandIn],
         plan: &mut InstallPlan,
         visiting: &mut HashSet<String>,
     ) -> Result<()> {
@@ -454,6 +567,19 @@ impl Engine {
             let ok_version = |ver: &str| {
                 need_min.is_none_or(|min| compare_versions(ver, min) != std::cmp::Ordering::Less)
             };
+            if let Some(si) = stand_ins.iter().find(|x| x.helper == dep.key) {
+                if !ok_version(&si.version) && plan.blocked.is_none() {
+                    plan.blocked = Some(format!(
+                        "{} needs {} {} or newer; the one {} brings is {}",
+                        cm.entry.name,
+                        dep.entry.name,
+                        need_min.unwrap_or_default(),
+                        si.host,
+                        si.version
+                    ));
+                }
+                continue;
+            }
             match installed {
                 Some(m) if ok_version(&m.version) => {
                     if !m.enabled {
@@ -468,7 +594,9 @@ impl Engine {
                         });
                     }
                 }
-                _ => self.plan_one(t, catalog, state, dep, None, true, plan, visiting)?,
+                _ => self.plan_one(
+                    t, catalog, state, dep, None, true, stand_ins, plan, visiting,
+                )?,
             }
         }
         let action = match state.mods.get(&cm.key) {
@@ -528,6 +656,12 @@ impl Engine {
         }
 
         let mut report = Report::default();
+        // Mods already on a copy of a helper: updated in place, so not news afterwards.
+        let hosted_before: HashSet<(String, String)> = state
+            .mods
+            .values()
+            .filter_map(|m| m.host.as_ref().map(|h| (m.key.clone(), h.key.clone())))
+            .collect();
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "apply")?;
         for key in disable_first {
             if let Some(mut m) = state.mods.get(key).cloned()
@@ -561,6 +695,11 @@ impl Engine {
                 }
                 Action::Install | Action::Update => {
                     let (item, v) = items.get(&s.key).expect("downloaded above");
+                    // A mod on another mod's copy of a helper is updated where its rules put it;
+                    // `settle` moves it back onto the copy.
+                    if state.mods.get(&s.key).is_some_and(|m| m.host.is_some()) {
+                        relocate(&mut tx, &self.dirs, &mut state, &roots, &s.key, None)?;
+                    }
                     let old = state.mods.get(&s.key).cloned();
                     let mut keep = HashSet::new();
                     if let Some(old) = &old {
@@ -599,10 +738,14 @@ impl Engine {
                     if m.installer.is_some() {
                         report.run_installers.push(s.key.clone());
                     }
-                    // An older version chosen on purpose stays: no update is offered for it.
-                    if cm.entry.latest().map(|l| l.version.as_str()) == Some(s.version.as_str()) {
+                    // An older version chosen on purpose stays: no update is offered for it. The same
+                    // version placed again (its rules changed) keeps what was chosen.
+                    let same = old.as_ref().is_some_and(|o| o.version == s.version);
+                    let latest =
+                        cm.entry.latest().map(|l| l.version.as_str()) == Some(s.version.as_str());
+                    if latest && !same {
                         state.pinned.remove(&s.key);
-                    } else {
+                    } else if !same {
                         state.pinned.insert(s.key.clone());
                     }
                     state.mods.insert(s.key.clone(), m);
@@ -614,6 +757,18 @@ impl Engine {
                 }
             }
         }
+        settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
+        for names in report.moved_on.values_mut() {
+            names.retain(|n| {
+                !state.mods.values().any(|m| {
+                    &m.name == n
+                        && m.host.as_ref().is_some_and(|h| {
+                            hosted_before.contains(&(m.key.clone(), h.key.clone()))
+                        })
+                })
+            });
+        }
+        report.moved_on.retain(|_, names| !names.is_empty());
         tx.commit(&state)?;
         // Keep the two newest library versions of what changed.
         for s in steps.iter().filter(|s| s.action == Action::Update) {
@@ -622,6 +777,76 @@ impl Engine {
             self.refresh_extra_copies(t, catalog, &s.key);
         }
         Ok(report)
+    }
+
+    /// Places installed versions again whose entry in the list changed since they were placed: a curator
+    /// added a file the version needs, or the copy of a helper it brings (VISE's ViceHook). A record from
+    /// before 0.1.7 has no fingerprint; it is compared with what the rules place now. Settings files the
+    /// version keeps stay, and so does whether each mod is on.
+    pub fn refresh_installed(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        progress: Progress,
+    ) -> Result<Report> {
+        let state = self.state(t)?;
+        let mut steps = vec![];
+        let mut stamp = vec![];
+        for m in state.mods.values().filter(|m| m.installer.is_none()) {
+            let Some(cm) = catalog.get(&m.key) else {
+                continue;
+            };
+            let Some(v) = cm.entry.version(&m.version) else {
+                continue;
+            };
+            if v.installer.is_some() || v.install.is_empty() {
+                continue;
+            }
+            let spec = version_spec(v);
+            if m.spec.as_deref() == Some(spec.as_str()) {
+                continue;
+            }
+            let changed = match &m.spec {
+                Some(_) => true,
+                None => {
+                    let placed: HashSet<String> = m.files.iter().map(|f| lower(&f.path)).collect();
+                    let now = library::get(&self.dirs, &m.key, &m.version)
+                        .and_then(|i| rules::plan(&v.install, &i.meta.entries).ok())
+                        .map(|ps| ps.iter().map(|p| lower(&p.to)).collect::<HashSet<_>>());
+                    !v.provides.is_empty() || now.is_some_and(|n| n != placed)
+                }
+            };
+            if changed {
+                steps.push(PlannedMod {
+                    key: m.key.clone(),
+                    name: m.name.clone(),
+                    version: m.version.clone(),
+                    action: Action::Update,
+                    dependency: false,
+                    trust: cm.trust,
+                    kind: cm.entry.kind,
+                });
+            } else {
+                stamp.push((m.key.clone(), spec));
+            }
+        }
+        if !stamp.is_empty() {
+            let (_, mut st) = self.prepare(t)?;
+            for (k, spec) in stamp {
+                if let Some(m) = st.mods.get_mut(&k) {
+                    m.spec = Some(spec);
+                }
+            }
+            st.save(&self.dirs)?;
+        }
+        if steps.is_empty() {
+            return Ok(Report::default());
+        }
+        let mut r = self.apply(t, catalog, &steps, &[], progress)?;
+        r.refreshed = steps.iter().map(|s| s.name.clone()).collect();
+        // The how-to texts are for new installs; these were in already.
+        r.how_to_use.clear();
+        Ok(r)
     }
 
     /// Installs a mod with its helpers, answering conflicts by switching the other mods off.
@@ -683,8 +908,26 @@ impl Engine {
             )));
         }
         if enabled {
-            // Helpers it needs come on too.
-            for r in m.requires.clone() {
+            if let Some((p, _)) = state.provider(key) {
+                return Err(Error::Conflict(format!(
+                    "{} is on and brings its own {}; switch {} off to use {} on its own",
+                    p.name, m.name, p.name, m.name
+                )));
+            }
+            // Helpers it needs come on too, except one that a mod that is on brings its own copy of. A
+            // mod that ran on such a copy brings that mod back when the helper itself is not there.
+            let mut helpers: Vec<String> = m
+                .requires
+                .iter()
+                .filter(|r| state.provider(r).is_none())
+                .cloned()
+                .collect();
+            if let Some(h) = &m.host
+                && !state.mods.contains_key(&h.helper)
+            {
+                helpers.push(h.key.clone());
+            }
+            for r in helpers {
                 if let Some(mut dep) = state.mods.get(&r).cloned().filter(|d| !d.enabled) {
                     check_enable_conflicts(&state, &dep)?;
                     report
@@ -695,10 +938,12 @@ impl Engine {
             }
             check_enable_conflicts(&state, &m)?;
         } else {
+            // Mods on its copy of a helper go back to the helper itself when it is installed
+            // (`settle` moves them and switches it on); the others go off with it.
             let dependents: Vec<String> = state
                 .dependents(key)
                 .iter()
-                .filter(|d| d.enabled)
+                .filter(|d| d.enabled && !state.goes_back_to_helper(d, key))
                 .map(|d| d.key.clone())
                 .collect();
             if !dependents.is_empty() && !cascade {
@@ -720,6 +965,7 @@ impl Engine {
             .changed_files
             .extend(toggle(&mut tx, &roots, &mut m, enabled)?);
         state.mods.insert(key.into(), m);
+        settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
         tx.commit(&state)?;
         report
             .done
@@ -776,9 +1022,19 @@ impl Engine {
             .get(key)
             .cloned()
             .ok_or_else(|| Error::NotFound(key.into()))?;
+        // Mods that run on its copy of a helper go back to the helper when it is installed; the others
+        // go with it.
+        let moves_back = |d: &InstalledMod| state.goes_back_to_helper(d, key);
+        let back: Vec<String> = state
+            .dependents(key)
+            .into_iter()
+            .filter(|d| moves_back(d))
+            .map(|d| d.key.clone())
+            .collect();
         let dependents: Vec<String> = state
             .dependents(key)
-            .iter()
+            .into_iter()
+            .filter(|d| !moves_back(d))
             .map(|d| d.key.clone())
             .collect();
         if !dependents.is_empty() && !cascade {
@@ -790,6 +1046,10 @@ impl Engine {
         }
         let mut report = Report::default();
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "uninstall")?;
+        for k in &back {
+            relocate(&mut tx, &self.dirs, &mut state, &roots, k, None)?;
+            report.moved_back.push(state.mods[k].name.clone());
+        }
         let mut extra_dirs = vec![];
         for k in dependents.iter().chain(std::iter::once(&key.to_string())) {
             let mm = if k == key {
@@ -817,7 +1077,7 @@ impl Engine {
             state.pinned.remove(k);
             report.done.push(format!("uninstall:{k}"));
         }
-        remove_empty_dirs(&mut tx, &mut state, &roots)?;
+        settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
         if let Some(sm) = state.safe_mode.as_mut() {
             sm.ours.retain(|k| state.mods.contains_key(k));
         }
@@ -1008,6 +1268,13 @@ impl Engine {
             }
         }
         state.safe_mode = None;
+        settle(
+            &mut tx,
+            &self.dirs,
+            &mut state,
+            &roots,
+            &mut Report::default(),
+        )?;
         tx.commit(&state)
     }
 
@@ -1257,7 +1524,15 @@ impl Engine {
                     todo.extend(m.requires.iter().cloned());
                     want.push(k);
                 }
-                None => report.done.push(format!("missing:{k}")),
+                // A helper that is not installed, but that an installed mod brings a copy of.
+                None => match state
+                    .mods
+                    .values()
+                    .find(|p| p.provides.iter().any(|x| x.key == k))
+                {
+                    Some(p) => todo.push(p.key.clone()),
+                    None => report.done.push(format!("missing:{k}")),
+                },
             }
         }
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "switch_list")?;
@@ -1286,6 +1561,7 @@ impl Engine {
             }
         }
         state.active_list = Some(name.to_string());
+        settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
         tx.commit(&state)?;
         Ok(report)
     }
@@ -1525,6 +1801,7 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
         crate::ini::apply(tx, roots, &mut m.ini, true)?;
     }
     m.enabled = enable;
+    m.off_for = None;
     Ok(skipped)
 }
 
@@ -1893,17 +2170,7 @@ fn record(
         .entry
         .requires
         .iter()
-        .map(|r| r.id.clone())
-        .collect::<Vec<_>>();
-    let requires = requires
-        .iter()
-        .map(|id| {
-            if cm.source_id == crate::catalog::OFFICIAL_ID {
-                id.clone()
-            } else {
-                format!("{}/{id}", cm.source_id)
-            }
-        })
+        .map(|r| helper_key(&cm.source_id, &r.id))
         .collect::<Vec<_>>();
     let mut how = BTreeMap::new();
     for lang in ["en", "nl"] {
@@ -1934,5 +2201,303 @@ fn record(
         installer: None,
         ini: vec![],
         extras: vec![],
+        off_for: None,
+        spec: Some(version_spec(v)),
+        provides: v
+            .provides
+            .iter()
+            .filter_map(|p| {
+                Some(ProvideRecord {
+                    key: helper_key(&cm.source_id, &p.id),
+                    version: p.version.clone(),
+                    plugins: TokenPath::parse(&p.plugins).ok().filter(|t| t.is_dir())?,
+                })
+            })
+            .collect(),
+        host: None,
     }
+}
+
+/// A copy of a helper that a mod brings, for planning.
+struct StandIn {
+    helper: String,
+    version: String,
+    host: String,
+}
+
+/// The copies of helpers that mods that are on bring.
+fn state_stand_ins(state: &InstallState) -> Vec<StandIn> {
+    state
+        .mods
+        .values()
+        .filter(|m| m.enabled)
+        .flat_map(|m| {
+            m.provides.iter().map(|p| StandIn {
+                helper: p.key.clone(),
+                version: p.version.clone(),
+                host: m.name.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Fingerprint of what decides where a version's files go: its rules, the files kept on update and
+/// the helpers it brings a copy of.
+fn version_spec(v: &ModVersion) -> String {
+    let bytes =
+        serde_json::to_vec(&(&v.install, &v.keep_on_update, &v.provides)).unwrap_or_default();
+    crate::crypto::sha256_bytes(&bytes)
+}
+
+/// The key of helper `id` as `requires` holds it for a mod from `source`.
+fn helper_key(source: &str, id: &str) -> String {
+    if source == crate::catalog::OFFICIAL_ID {
+        id.to_string()
+    } else {
+        format!("{source}/{id}")
+    }
+}
+
+// ----- mods that run on another mod's copy of a helper ---------------------------------------------
+//
+// VISE brings a ViceHook of its own. While VISE is on, the ViceHook mods that are on run on it: their
+// files for `{mods}` move to VISE's plugins folder, and ViceHook itself stays off, since only one
+// `ViceHook.dll` can run in the game. Once VISE goes, they move back and ViceHook comes on again.
+
+/// Whether a mod with these files can move to a plugins folder. A `.dll` straight in the mods folder is
+/// loaded by the build itself, not by the helper, so a mod with one stays where it is.
+fn movable<'a>(mut files: impl Iterator<Item = &'a TokenPath>) -> bool {
+    !files.any(|p| {
+        p.root == RootToken::Mods && !p.rel.contains('/') && p.rel.to_lowercase().ends_with(".dll")
+    })
+}
+
+/// The copy of a helper a mod should run on now: one that a mod that is on brings, of a helper this mod
+/// needs. `None`: it runs on the helper itself.
+fn wanted_host(state: &InstallState, m: &InstalledMod) -> Option<HostRecord> {
+    // A mod already on a copy was movable when it moved; its files are no longer in the mods folder.
+    if m.installer.is_some()
+        || (m.host.is_none()
+            && (!m.files.iter().any(|f| f.path.root == RootToken::Mods)
+                || !movable(m.files.iter().map(|f| &f.path))))
+    {
+        return None;
+    }
+    m.requires.iter().find_map(|r| {
+        let (p, pr) = state.provider(r)?;
+        (p.key != m.key).then(|| HostRecord {
+            key: p.key.clone(),
+            helper: r.clone(),
+            plugins: pr.plugins.clone(),
+            files: vec![],
+        })
+    })
+}
+
+/// `p` moved from folder `from` to folder `to`, when it lies in `from`.
+fn rebase(p: &TokenPath, from: &TokenPath, to: &TokenPath) -> Option<TokenPath> {
+    if p.root != from.root {
+        return None;
+    }
+    let rest = p.rel.strip_prefix(from.rel.as_str())?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(TokenPath {
+        root: to.root,
+        rel: format!("{}{rest}", to.rel),
+    })
+}
+
+/// Moves a mod's files onto a host's plugins folder (`to`), or back to the mods folder (`None`), whether
+/// the mod is on or off. A file of someone else's in the way is set aside, to be put back when the mod
+/// goes; a file of another mod there is a conflict.
+fn relocate(
+    tx: &mut Tx,
+    dirs: &DataDirs,
+    state: &mut InstallState,
+    roots: &Roots,
+    key: &str,
+    to: Option<HostRecord>,
+) -> Result<()> {
+    let mut m = state
+        .mods
+        .get(key)
+        .cloned()
+        .ok_or_else(|| Error::NotFound(key.into()))?;
+    let mods_root = TokenPath {
+        root: RootToken::Mods,
+        rel: String::new(),
+    };
+    let map = |p: &TokenPath| -> Option<TokenPath> {
+        match (&m.host, &to) {
+            (None, Some(h)) => rebase(p, &mods_root, &h.plugins),
+            (Some(old), None) if old.files.contains(p) => rebase(p, &old.plugins, &mods_root),
+            _ => None,
+        }
+    };
+    if m.host.is_some() == to.is_some() {
+        return Ok(());
+    }
+    let mut files = vec![];
+    let mut moved = vec![];
+    for f in &m.files {
+        let Some(np) = map(&f.path) else {
+            files.push(f.clone());
+            continue;
+        };
+        let src = current_copy(dirs, state, roots, &m, f);
+        let on = np.resolve(roots);
+        let dst = if m.enabled {
+            on.clone()
+        } else if off_path(&on).exists() {
+            tx.parked(&m.key, &np)
+        } else {
+            off_path(&on)
+        };
+        if src.exists() {
+            if dst.exists() {
+                if let Some(o) = state.owner_of(&np).filter(|o| o.key != m.key) {
+                    return Err(Error::Conflict(format!(
+                        "{} and {} use the same file ({np})",
+                        m.name, o.name
+                    )));
+                }
+                let actual = if dst == on {
+                    np.clone()
+                } else {
+                    TokenPath {
+                        root: np.root,
+                        rel: format!("{}.off", np.rel),
+                    }
+                };
+                let stored = format!(
+                    "foreign/{}/{}{}",
+                    tx.id(),
+                    if actual.root == RootToken::Exe {
+                        "exe/"
+                    } else {
+                        "mods/"
+                    },
+                    actual.rel
+                );
+                let sha = sha256_file(&dst)?;
+                let dest = dirs
+                    .backups()
+                    .join(&state.install_id)
+                    .join(stored.replace('/', std::path::MAIN_SEPARATOR_STR));
+                tx.mv(&dst, &dest)?;
+                state.backups.push(BackupRecord {
+                    original: actual,
+                    stored,
+                    sha256: sha,
+                    for_mod: m.key.clone(),
+                });
+            }
+            if let Some(parent) = dst.parent() {
+                for d in tx.mkdirs(parent)? {
+                    if let Some(tp) = to_token(roots, &d) {
+                        state.created_dirs.push(tp);
+                    }
+                }
+            }
+            tx.mv(&src, &dst)?;
+        }
+        moved.push(np.clone());
+        files.push(FileRecord {
+            path: np,
+            ..f.clone()
+        });
+    }
+    let follow = |p: &TokenPath| map(p).unwrap_or_else(|| p.clone());
+    let own: HashSet<String> = m.files.iter().map(|f| lower(&f.path)).collect();
+    m.claims = m.claims.iter().map(follow).collect();
+    m.keep_on_update = m.keep_on_update.iter().map(follow).collect();
+    for p in m.programs.iter_mut() {
+        p.path = follow(&p.path);
+    }
+    // ini values in the mod's own files follow them; those in another mod's file stay.
+    for i in m.ini.iter_mut().filter(|i| own.contains(&lower(&i.file))) {
+        i.file = follow(&i.file);
+    }
+    m.files = files;
+    m.host = to.map(|h| HostRecord { files: moved, ..h });
+    state.mods.insert(key.to_string(), m);
+    Ok(())
+}
+
+/// Puts every mod that is on where it should run, after any change: on a copy of a helper that a mod
+/// that is on brings, or else on the helper itself. A helper never runs beside such a copy; without one,
+/// a helper switched off for it comes back on for the mods that need it.
+fn settle(
+    tx: &mut Tx,
+    dirs: &DataDirs,
+    state: &mut InstallState,
+    roots: &Roots,
+    report: &mut Report,
+) -> Result<()> {
+    let on: Vec<String> = state
+        .mods
+        .values()
+        .filter(|m| m.enabled)
+        .map(|m| m.key.clone())
+        .collect();
+    for k in &on {
+        let m = &state.mods[k];
+        let want = wanted_host(state, m);
+        if want.as_ref().map(|h| &h.key) == m.host.as_ref().map(|h| &h.key) {
+            continue;
+        }
+        let name = m.name.clone();
+        if m.host.is_some() {
+            relocate(tx, dirs, state, roots, k, None)?;
+            if want.is_none() {
+                report.moved_back.push(name.clone());
+            }
+        }
+        if let Some(h) = want {
+            let host = state.mods[&h.key].name.clone();
+            relocate(tx, dirs, state, roots, k, Some(h))?;
+            report.moved_on.entry(host).or_default().push(name);
+        }
+    }
+    let stood_in: Vec<(String, String)> = state
+        .mods
+        .values()
+        .filter(|m| m.enabled)
+        .flat_map(|m| m.provides.iter().map(|p| (p.key.clone(), m.key.clone())))
+        .collect();
+    for (h, by) in &stood_in {
+        if let Some(mut real) = state.mods.get(h).cloned().filter(|r| r.enabled) {
+            report
+                .changed_files
+                .extend(toggle(tx, roots, &mut real, false)?);
+            real.off_for = Some(by.clone());
+            report.done.push(format!("off:{h}"));
+            state.mods.insert(h.clone(), real);
+        }
+    }
+    let needed: std::collections::BTreeSet<String> = state
+        .mods
+        .values()
+        .filter(|m| m.enabled)
+        .flat_map(|m| m.requires.iter().cloned())
+        .filter(|r| !stood_in.iter().any(|(h, _)| h == r))
+        .collect();
+    for h in needed {
+        if let Some(mut real) = state
+            .mods
+            .get(&h)
+            .cloned()
+            .filter(|r| !r.enabled && r.off_for.is_some() && r.installer.is_none())
+            && check_enable_conflicts(state, &real).is_ok()
+        {
+            report
+                .changed_files
+                .extend(toggle(tx, roots, &mut real, true)?);
+            report.done.push(format!("on:{h}"));
+            state.mods.insert(h, real);
+        }
+    }
+    remove_empty_dirs(tx, state, roots)
 }

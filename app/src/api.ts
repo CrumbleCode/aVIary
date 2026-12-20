@@ -171,6 +171,11 @@ export interface InstalledMod {
   programs?: { label: Text; path: string }[]
   installer?: { file: string; uninstall_args: string[]; uninstall_help: Text }
   extras?: ExtraRecord[]
+  /** Set while it runs on another mod's copy of a helper (a ViceHook mod on VISE). */
+  host?: { key: string; helper: string }
+  provides?: { key: string; version: string }[]
+  /** Set on a helper switched off because this mod brings its own copy of it (ViceHook for VISE). */
+  off_for?: string
 }
 
 export interface InstallState {
@@ -222,6 +227,7 @@ export type PlanWarning =
   | { kind: 'unverified'; key: string; name: string; source: string }
   | { kind: 'hotkey'; key: string; name: string; other: string; hotkey: string }
   | { kind: 'foreign_file'; path: string }
+  | { kind: 'host'; host: string; helper: string; mods: string[]; off: string | null; loose: string[] }
 
 export interface InstallPlan {
   steps: PlannedMod[]
@@ -236,6 +242,11 @@ export interface Report {
   backed_up: string[]
   how_to_use: Record<string, Text>
   run_installers?: string[]
+  /** Mods that moved onto another mod's copy of a helper, by that mod's name. */
+  moved_on?: Record<string, string[]>
+  moved_back?: string[]
+  /** Mods placed again because their list entry changed. */
+  refreshed?: string[]
 }
 
 export interface SourceView {
@@ -286,6 +297,7 @@ export const api = {
   setEnabled: (key: string, enabled: boolean, cascade = false, disableFirst: string[] = []) =>
     invoke<Report>('set_enabled', { key, enabled, cascade, disableFirst }),
   updateMod: (key: string, version?: string) => invoke<Report>('update_mod', { key, version: version ?? null }),
+  refreshInstalled: () => invoke<Report>('refresh_installed'),
   previousVersion: (key: string) => invoke<string | null>('previous_version', { key }),
   uninstall: (key: string, cascade = false) => invoke<Report>('uninstall', { key, cascade }),
   setPinned: (key: string, pinned: boolean) => invoke<void>('set_pinned', { key, pinned }),

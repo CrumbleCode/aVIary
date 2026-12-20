@@ -67,6 +67,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
         extras: vec![],
         reviewed: None,
         changelog: None,
+        provides: vec![],
         available: true,
     }
 }

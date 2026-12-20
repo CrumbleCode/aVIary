@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
             extras: vec![],
             reviewed: None,
             changelog: None,
+            provides: vec![],
             available: true,
         }],
         downloads: None,

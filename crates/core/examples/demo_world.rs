@@ -103,6 +103,7 @@ fn entry(dir: &Path, m: &M) -> ModEntry {
                     &format!("Version {v}: small fixes."),
                     &format!("Versie {v}: kleine fixes."),
                 )),
+                provides: vec![],
                 available: true,
             }
         })

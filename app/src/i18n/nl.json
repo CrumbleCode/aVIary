@@ -151,7 +151,9 @@
     "ownInstaller": "Eigen installer",
     "updatesWaiting_one": "{{count}} update klaar",
     "updatesWaiting_other": "{{count}} updates klaar",
-    "kept": "versie vastgehouden"
+    "kept": "versie vastgehouden",
+    "runsOn": "draait op {{host}}",
+    "offFor": "uit zolang {{host}} aan staat"
   },
   "settings": {
     "title": "Instellingen",
@@ -224,7 +226,19 @@
     "madeForText": "{{mod}} is gemaakt voor {{builds}}. Misschien werkt hij met jouw spel, maar niemand heeft het al geprobeerd.",
     "runInstaller": "De installer van {{mod}} is open. Rond hem af in zijn eigen venster.",
     "runUninstaller": "De installer van {{mod}} is open om hem te verwijderen. Rond het af in dat venster.",
-    "removeOwnInstaller": "{{mod}} heeft een eigen installer. aVIary opent die nu om de mod te verwijderen."
+    "removeOwnInstaller": "{{mod}} heeft een eigen installer. aVIary opent die nu om de mod te verwijderen.",
+    "hostText": "{{host}} heeft een eigen {{helper}}. Deze draaien daarop, vanuit de plugins-map van {{host}}: {{mods}}.",
+    "hostOff": "{{helper}} zelf gaat uit zolang {{host}} aan staat: er kan er maar één in het spel draaien. Het gaat weer aan als {{host}} weg is.",
+    "movedOn": "Draait nu op de eigen ViceHook van {{host}}, vanuit de plugins-map: {{mods}}.",
+    "movedBack": "Draait weer op ViceHook zelf, in de mods-map: {{mods}}.",
+    "hostTitle": "Je ViceHook-mods gaan naar VISE",
+    "hostYes": "Doorgaan",
+    "hostLoose": "Deze staan met de hand in de mods-map en laden niet meer zolang {{helper}} uit staat: {{files}}. Wil je er een houden, zet hem dan in de plugins-map van {{host}}.",
+    "offForTitle": "{{mod}} draait binnen {{host}}",
+    "offForText": "{{host}} staat aan en heeft een eigen {{mod}}, waar je {{mod}}-mods nu op draaien. Er kan er maar één in het spel draaien. Wil je {{mod}} zelf gebruiken, zet dan {{host}} uit: je {{mod}}-mods gaan dan terug.",
+    "offForYes": "{{host}} uitzetten",
+    "refreshedTitle": "Mods bijgewerkt",
+    "refreshedText": "De modlijst heeft veranderd hoe deze geïnstalleerd worden, dus aVIary heeft ze opnieuw neergezet: {{mods}}. Je instellingen blijven."
   },
   "errors": {
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",

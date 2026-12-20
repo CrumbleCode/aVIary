@@ -65,6 +65,42 @@ pub struct InstalledMod {
     /// Optional parts set up for this mod (they live in aVIary's data folder).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<ExtraRecord>,
+    /// Helpers this mod brings its own copy of (from its version's `provides`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<ProvideRecord>,
+    /// Set while the mod runs on another mod's copy of a helper (a ViceHook mod on VISE): its files
+    /// for `{mods}` are in that mod's plugins folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostRecord>,
+    /// Set on a helper that aVIary switched off because this mod brings its own copy of it; it comes
+    /// back on once that copy is gone. Any other switch clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_for: Option<String>,
+    /// Fingerprint of the list entry's rules for this version when it was placed. When the list changes
+    /// them for the same version, aVIary places it again. Missing in records from before 0.1.7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
+}
+
+/// A helper an installed mod brings its own copy of.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProvideRecord {
+    /// Key of the helper it stands in for (as in `requires`).
+    pub key: String,
+    pub version: String,
+    pub plugins: TokenPath,
+}
+
+/// The mod whose copy of a helper a mod runs on, and the folder its `{mods}` files moved to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostRecord {
+    pub key: String,
+    /// Key of the helper it stands in for.
+    pub helper: String,
+    pub plugins: TokenPath,
+    /// The mod's files that moved there (they go back to the mods folder).
+    #[serde(default)]
+    pub files: Vec<TokenPath>,
 }
 
 /// An optional part aVIary set up for a mod.
@@ -189,12 +225,31 @@ impl InstallState {
         })
     }
 
-    /// Installed mods that need `key`.
+    /// Installed mods that need `key`, and the mods that run on its copy of a helper.
     pub fn dependents(&self, key: &str) -> Vec<&InstalledMod> {
         self.mods
             .values()
-            .filter(|m| m.requires.iter().any(|r| r == key))
+            .filter(|m| {
+                m.requires.iter().any(|r| r == key) || m.host.as_ref().is_some_and(|h| h.key == key)
+            })
             .collect()
+    }
+
+    /// Whether `d` runs on `key`'s copy of a helper and can go back to the helper itself (it is
+    /// installed) when `key` goes off or away, rather than going with it.
+    pub fn goes_back_to_helper(&self, d: &InstalledMod, key: &str) -> bool {
+        !d.requires.iter().any(|r| r == key)
+            && d.host
+                .as_ref()
+                .is_some_and(|h| h.key == key && self.mods.contains_key(&h.helper))
+    }
+
+    /// The mod that is on and brings its own copy of helper `key`, with that copy.
+    pub fn provider(&self, key: &str) -> Option<(&InstalledMod, &ProvideRecord)> {
+        self.mods
+            .values()
+            .filter(|m| m.enabled)
+            .find_map(|m| m.provides.iter().find(|p| p.key == key).map(|p| (m, p)))
     }
 }
 

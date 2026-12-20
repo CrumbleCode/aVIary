@@ -255,6 +255,9 @@ pub struct ModVersion {
     pub reviewed: Option<Review>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelog: Option<Text>,
+    /// Helpers this version brings its own copy of (VISE brings a ViceHook of its own).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<Provide>,
     /// `false` once CI finds the download link dead. Versions are never removed.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub available: bool,
@@ -287,6 +290,18 @@ pub struct Asset {
     pub url: String,
     pub sha256: String,
     pub size: u64,
+}
+
+/// A helper a version brings its own copy of. While a mod with it is on, mods that need that helper
+/// run on this copy: their files for `{mods}` go to `plugins` instead, and the helper itself stays off.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Provide {
+    /// Id of the helper, e.g. `vicehook`.
+    pub id: String,
+    /// The helper's version this copy matches, checked against a mod's `min`.
+    pub version: String,
+    /// The folder this copy loads the helper's plugins from, e.g. `{exe}/plugins/`.
+    pub plugins: String,
 }
 
 /// Where files from the zip go. `from` is a path or glob inside the zip, `to` starts with `{exe}` or `{mods}`.

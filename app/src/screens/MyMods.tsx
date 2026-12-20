@@ -154,6 +154,8 @@ export function MyMods({
                     {m.version}
                     {data.state.pinned?.includes(m.key) && ` · ${t('mymods.kept')}`}
                     {m.kind === 'framework' && ` · ${t('discover.helper')}`}
+                    {m.host && ` · ${t('mymods.runsOn', { host: data.state.mods[m.host.key]?.name ?? m.host.key })}`}
+                    {!m.enabled && m.off_for && ` · ${t('mymods.offFor', { host: data.state.mods[m.off_for]?.name ?? m.off_for })}`}
                     {m.source !== 'official' && ` · ${t('mymods.fromSource', { source: c?.source_name ?? m.source })}`}
                   </span>
                 </button>
@@ -213,6 +215,16 @@ export function MyMods({
         <section className="manual">
           <h2>{t('mymods.manual')}</h2>
           <p className="muted">{t('mymods.manualHelp')}</p>
+          {(() => {
+            // While a mod runs ViceHook mods on its own copy (VISE), ViceHook is off and no longer loads
+            // plugins placed by hand in the mods folder.
+            const host = Object.values(data.state.mods).find((m) => m.off_for && !m.enabled)
+            const by = host?.off_for ? data.state.mods[host.off_for] : undefined
+            const loose = data.foreign.filter((f) => f.enabled && /^\{mods\}\/[^/]+\.asi$/i.test(f.path))
+            return host && by && loose.length > 0 ? (
+              <p className="note">{t('dialogs.hostLoose', { host: by.name, helper: host.name, files: loose.map((f) => f.name).join(', ') })}</p>
+            ) : null
+          })()}
           <ul className="mod-list">
             {data.foreign.map((f) => (
               <li key={f.path} className={f.enabled ? 'mod-row' : 'mod-row off'}>

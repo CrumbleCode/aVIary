@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { listen } from '@tauri-apps/api/event'
 import { api, toUiError, tr, type CatalogMod, type InstallPlan, type Report, type UiError } from '../api'
@@ -42,9 +42,18 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     setStep({ kind: 'error', error: toUiError(e), retry })
   }, [])
 
+  /** What moved onto a mod's copy of a helper, or back, said once. */
+  const movedNotes = useCallback(
+    (r: Report | null) => [
+      ...Object.entries(r?.moved_on ?? {}).map(([host, mods]) => t('dialogs.movedOn', { host, mods: mods.join(', ') })),
+      ...(r?.moved_back?.length ? [t('dialogs.movedBack', { mods: r.moved_back.join(', ') })] : []),
+    ],
+    [t],
+  )
+
   const succeed = useCallback(
     (title: string, report: Report | null, extraNotes: string[] = [], names: Record<string, string> = {}) => {
-      const notes = [...extraNotes]
+      const notes = [...extraNotes, ...movedNotes(report)]
       if (report?.changed_files.length) notes.push(t('dialogs.changedFiles'))
       const howTo = report
         ? Object.entries(report.how_to_use)
@@ -53,7 +62,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         : []
       setStep({ kind: 'success', title, notes, howTo })
     },
-    [t, lang],
+    [t, lang, movedNotes],
   )
 
   /** Runs one backend action with a waiting dialog; errors get a "Try again". */
@@ -73,6 +82,23 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     },
     [fail, refresh],
   )
+
+  // Once per install and start: versions whose list entry changed since they were placed go in again
+  // (VISE 0.9.0 got its own ViceHook). Said afterwards; a failure (the game is open) waits for next time.
+  const refreshedFor = useRef<string | null>(null)
+  const active = boot.data?.active ?? null
+  useEffect(() => {
+    if (!active || !installed.data || refreshedFor.current === active) return
+    refreshedFor.current = active
+    void api
+      .refreshInstalled()
+      .then((r) => {
+        if (!r.refreshed?.length) return
+        refresh({ catalog: false })
+        succeed(t('dialogs.refreshedTitle'), r, [t('dialogs.refreshedText', { mods: r.refreshed.join(', ') })])
+      })
+      .catch((e) => console.warn('refresh_installed', e))
+  }, [active, installed.data, refresh, succeed, t])
 
   // The "before your first mod" notice is gone (owner's decision); kept as a pass-through.
   const withSafety = useCallback((then: () => void) => then(), [])
@@ -99,6 +125,16 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           if (w.kind === 'made_for') notes.push(t('dialogs.madeForText', { mod: w.name, builds: w.builds.join(', ') }))
           if (w.kind === 'foreign_file') notes.push(t('dialogs.foreignText'))
         }
+        // ViceHook mods moving onto VISE and ViceHook going off: said before, as a question.
+        const hostLines = p.warnings.flatMap((w) =>
+          w.kind === 'host' && (w.off || w.loose.length)
+            ? [
+                ...(w.mods.length ? [t('dialogs.hostText', { host: w.host, helper: w.helper, mods: w.mods.join(', ') })] : []),
+                ...(w.off ? [t('dialogs.hostOff', { host: w.host, helper: w.off })] : []),
+                ...(w.loose.length ? [t('dialogs.hostLoose', { host: w.host, helper: w.helper, files: w.loose.join(', ') })] : []),
+              ]
+            : [],
+        )
         const toDo = p.steps.filter((s) => s.action !== 'nothing')
         const apply = async (disableFirst: string[]) => {
           const r = await exec(t('dialogs.installing', { mod: name }), () => api.apply(p.steps, disableFirst), go)
@@ -113,12 +149,15 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         // Each question is asked in turn: conflict, then not-checked, then helper programs.
         const askDeps = (disableFirst: string[]) => {
           const deps = toDo.filter((s) => s.dependency)
-          if (deps.length === 0) return void apply(disableFirst)
+          if (deps.length === 0 && hostLines.length === 0) return void apply(disableFirst)
           setStep({
             kind: 'confirm',
-            title: t('dialogs.depTitle'),
-            text: [t('dialogs.depText', { mod: name, helpers: deps.map((d) => d.name).join(', ') })],
-            yes: t('dialogs.depYes'),
+            title: deps.length ? t('dialogs.depTitle') : t('dialogs.hostTitle'),
+            text: [
+              ...(deps.length ? [t('dialogs.depText', { mod: name, helpers: deps.map((d) => d.name).join(', ') })] : []),
+              ...hostLines,
+            ],
+            yes: deps.length ? t('dialogs.depYes') : t('dialogs.hostYes'),
             then: () => void apply(disableFirst),
           })
         }
@@ -154,39 +193,80 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [t, withSafety, fail, exec, succeed, close],
   )
 
+  // The same rule as the backend: mods that need it, and mods that run on its copy of a helper and
+  // have nothing else to run on. Those with the helper itself installed go back to it, so they stay.
   const dependents = useCallback(
-    (key: string, enabledOnly: boolean) =>
-      Object.values(installed.data?.state.mods ?? {}).filter(
-        (m) => m.key !== key && m.requires.includes(key) && (!enabledOnly || m.enabled),
-      ),
+    (key: string, enabledOnly: boolean) => {
+      const mods = installed.data?.state.mods ?? {}
+      return Object.values(mods).filter((m) => {
+        if (m.key === key || (enabledOnly && !m.enabled)) return false
+        if (m.requires.includes(key)) return true
+        return m.host?.key === key && !mods[m.host.helper]
+      })
+    },
     [installed.data],
   )
 
   const setEnabled = useCallback(
-    (key: string, name: string, enabled: boolean) => {
-      const go = (cascade: boolean) => {
-        void (async () => {
-          const r = await exec(t('common.loading'), () => api.setEnabled(key, enabled, cascade), () => go(cascade))
-          if (r) close()
-        })()
+    (key0: string, name0: string, enabled0: boolean) => {
+      // Named, so that "Switch VISE off" in ViceHook's question can ask again for VISE.
+      const ask = (key: string, name: string, enabled: boolean): void => {
+        const go = (cascade: boolean) => {
+          void (async () => {
+            const r = await exec(t('common.loading'), () => api.setEnabled(key, enabled, cascade), () => go(cascade))
+            if (r && movedNotes(r).length) succeed(t('common.done'), r)
+            else if (r) close()
+          })()
+        }
+        const mods = installed.data?.state.mods ?? {}
+        const me = mods[key]
+        const deps = enabled ? [] : dependents(key, true)
+        // A helper switched off for another mod's copy of it: say why, and offer to switch that one off.
+        const host = enabled && me?.off_for ? mods[me.off_for] : undefined
+        // A mod with its own copy of a helper: the mods on that helper move onto it, and it goes off.
+        const provided = enabled ? (me?.provides ?? []).map((p) => p.key) : []
+        const moving = Object.values(mods).filter(
+          (m) => m.enabled && !m.host && m.kind !== 'framework' && m.requires.some((r) => provided.includes(r)),
+        )
+        const real = provided.map((k) => mods[k]).filter((m) => m?.enabled)
+        if (host) {
+          setStep({
+            kind: 'confirm',
+            title: t('dialogs.offForTitle', { mod: name, host: host.name }),
+            text: [t('dialogs.offForText', { mod: name, host: host.name })],
+            yes: t('dialogs.offForYes', { host: host.name }),
+            then: () => ask(host.key, host.name, false),
+          })
+        } else if (moving.length || real.length) {
+          setStep({
+            kind: 'confirm',
+            title: t('dialogs.hostTitle'),
+            text: [
+              ...(moving.length
+                ? [t('dialogs.hostText', { host: name, helper: real[0]?.name ?? provided[0], mods: moving.map((m) => m.name).join(', ') })]
+                : []),
+              ...real.map((r) => t('dialogs.hostOff', { host: name, helper: r.name })),
+            ],
+            yes: t('dialogs.hostYes'),
+            then: () => withSafety(() => go(false)),
+          })
+        } else if (deps.length) {
+          setStep({
+            kind: 'confirm',
+            title: t('dialogs.dependentsTitle'),
+            text: [t('dialogs.dependentsOff', { names: deps.map((d) => d.name).join(', ') })],
+            yes: t('dialogs.switchAllOff'),
+            then: () => go(true),
+          })
+        } else if (enabled) {
+          withSafety(() => go(false))
+        } else {
+          go(false)
+        }
       }
-      const deps = enabled ? [] : dependents(key, true)
-      if (deps.length) {
-        setStep({
-          kind: 'confirm',
-          title: t('dialogs.dependentsTitle'),
-          text: [t('dialogs.dependentsOff', { names: deps.map((d) => d.name).join(', ') })],
-          yes: t('dialogs.switchAllOff'),
-          then: () => go(true),
-        })
-      } else if (enabled) {
-        withSafety(() => go(false))
-      } else {
-        go(false)
-      }
-      void name
+      ask(key0, name0, enabled0)
     },
-    [exec, t, close, dependents, withSafety],
+    [exec, t, close, dependents, withSafety, movedNotes, succeed, installed.data],
   )
 
   const update = useCallback(
@@ -229,7 +309,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           }
           const r = await exec(t('common.loading'), () => api.uninstall(key, cascade), () => go(cascade))
           if (r) {
-            if (r.changed_files.length) succeed(t('common.done'), r)
+            if (r.changed_files.length || movedNotes(r).length) succeed(t('common.done'), r)
             else close()
           }
         })()
@@ -248,7 +328,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         then: () => go(deps.length > 0),
       })
     },
-    [exec, t, succeed, close, dependents, installed.data, i18n.language],
+    [exec, t, succeed, close, dependents, installed.data, i18n.language, movedNotes],
   )
 
   const run = useCallback(

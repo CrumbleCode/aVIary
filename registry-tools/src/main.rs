@@ -1204,6 +1204,7 @@ fn draft(
             reviewed: None,
             changelog: (!notes.trim().is_empty())
                 .then(|| Text::from([("en".to_string(), notes.chars().take(2000).collect())])),
+            provides: vec![],
             available: true,
         }],
         downloads: None,

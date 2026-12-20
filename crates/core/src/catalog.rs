@@ -487,6 +487,7 @@ pub fn github_entry(
             extras: vec![],
             reviewed: None,
             changelog: (!changelog.is_empty()).then_some(changelog),
+            provides: vec![],
             available: true,
         });
     }

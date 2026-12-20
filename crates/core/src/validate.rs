@@ -207,6 +207,22 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
                 p.push(format!("{tag}: keep_on_update: {e}"));
             }
         }
+        for pr in &v.provides {
+            if pr.id.trim().is_empty() || pr.id == m.id {
+                p.push(format!("{tag}: provides needs the id of another mod"));
+            }
+            if pr.version.trim().is_empty() {
+                p.push(format!("{tag}: provides '{}' needs a version", pr.id));
+            }
+            match TokenPath::parse(&pr.plugins) {
+                Ok(t) if t.is_dir() && t.root == crate::paths::RootToken::Exe => {}
+                Ok(_) => p.push(format!(
+                    "{tag}: provides '{}': plugins must be a folder in {{exe}}, ending in /",
+                    pr.id
+                )),
+                Err(e) => p.push(format!("{tag}: provides '{}': {e}", pr.id)),
+            }
+        }
         for b in v.builds.keys() {
             if !known_builds.is_empty() && !known_builds.contains(b) {
                 p.push(format!("{tag}: unknown build '{b}'"));
@@ -393,6 +409,11 @@ pub fn check_community(m: &ModEntry) -> Problems {
         if v.install.iter().any(|r| r.program) || !v.launch.is_empty() {
             p.push(format!(
                 "{tag}: programs (.exe) are only added by aVIary's curators"
+            ));
+        }
+        if !v.provides.is_empty() {
+            p.push(format!(
+                "{tag}: provides is only added by aVIary's curators"
             ));
         }
         if v.installer.is_some() {
