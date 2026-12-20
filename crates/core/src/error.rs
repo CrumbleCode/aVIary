@@ -16,6 +16,8 @@ pub enum Error {
     BadSignature,
     #[error("unsafe archive: {0}")]
     UnsafeArchive(String),
+    #[error("archive is too large: {0}")]
+    TooLarge(String),
     #[error("invalid registry entry: {0}")]
     Invalid(String),
     #[error("conflict: {0}")]
@@ -53,6 +55,7 @@ impl Error {
             Error::HashMismatch { .. } | Error::SizeMismatch { .. } => "download_corrupt",
             Error::BadSignature => "bad_signature",
             Error::UnsafeArchive(_) => "unsafe_archive",
+            Error::TooLarge(_) => "too_large",
             Error::Invalid(_) => "invalid",
             Error::Conflict(_) => "conflict",
             Error::NotFound(_) => "not_found",

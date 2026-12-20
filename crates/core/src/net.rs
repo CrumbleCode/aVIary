@@ -47,7 +47,7 @@ impl Net {
             ))
             .https_only(true)
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(600))
+            .timeout(Duration::from_secs(3600))
             .build()
             .map_err(|e| Error::Network(e.to_string()))?;
         Ok(Self { client })
@@ -146,7 +146,7 @@ impl Http for Net {
             (Box::new(resp), total)
         };
         if total.is_some_and(|t| t > max_bytes) {
-            return Err(Error::UnsafeArchive(format!(
+            return Err(Error::TooLarge(format!(
                 "download is larger than {} MB",
                 max_bytes >> 20
             )));
@@ -163,7 +163,7 @@ impl Http for Net {
             }
             done += n as u64;
             if done > max_bytes {
-                return Err(Error::UnsafeArchive(format!(
+                return Err(Error::TooLarge(format!(
                     "download is larger than {} MB",
                     max_bytes >> 20
                 )));

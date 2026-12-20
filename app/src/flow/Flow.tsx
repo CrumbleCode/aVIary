@@ -67,9 +67,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [t, lang, movedNotes],
   )
 
-  /** Runs one backend action with a waiting dialog; errors get a "Try again". */
+  /** Runs one backend action with a waiting dialog; errors get a "Try again", and oversized downloads offer "Download anyway". */
   const exec = useCallback(
-    async <T,>(label: string, action: () => Promise<T>, retry: () => void): Promise<T | undefined> => {
+    async <T,>(
+      label: string,
+      action: () => Promise<T>,
+      retry: () => void,
+      downloadAnyway?: () => void,
+    ): Promise<T | undefined> => {
       setProgress(null)
       setStep({ kind: 'busy', label })
       try {
@@ -78,11 +83,22 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         return r
       } catch (e) {
         refresh()
-        fail(e, retry)
+        const err = toUiError(e)
+        if (err.kind === 'too_large' && downloadAnyway) {
+          setStep({
+            kind: 'confirm',
+            title: t('dialogs.tooLargeTitle'),
+            text: [t('dialogs.tooLargeText')],
+            yes: t('dialogs.tooLargeYes'),
+            then: downloadAnyway,
+          })
+          return undefined
+        }
+        fail(err, retry)
         return undefined
       }
     },
-    [fail, refresh],
+    [fail, refresh, t],
   )
 
   // Once per install and start: versions whose list entry changed since they were placed go in again
@@ -143,8 +159,13 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             : [],
         )
         const toDo = p.steps.filter((s) => s.action !== 'nothing')
-        const apply = async (disableFirst: string[]) => {
-          const r = await exec(t('dialogs.installing', { mod: name }), () => api.apply(p.steps, disableFirst), go)
+        const apply = async (disableFirst: string[], allowLarge = false) => {
+          const r = await exec(
+            t('dialogs.installing', { mod: name }),
+            () => api.apply(p.steps, disableFirst, allowLarge),
+            () => void apply(disableFirst, allowLarge),
+            allowLarge ? undefined : () => void apply(disableFirst, true),
+          )
           // Mods that only their own installer can put in place: start it and wait until it closes.
           for (const k of r?.run_installers ?? []) {
             const n = p.steps.find((s) => s.key === k)?.name ?? k
@@ -295,12 +316,17 @@ export function FlowProvider({ children }: { children: ReactNode }) {
 
   const update = useCallback(
     (key: string, name: string, version?: string, restored = false) => {
-      const go = () => {
+      const go = (allowLarge = false) => {
         void (async () => {
           // A mod that is off stays off: no "press F4", but why it is off (ViceHook while VISE is on).
           const mods = installed.data?.state.mods ?? {}
           const before = mods[key]
-          const r = await exec(t('dialogs.installing', { mod: name }), () => api.updateMod(key, version), go)
+          const r = await exec(
+            t('dialogs.installing', { mod: name }),
+            () => api.updateMod(key, version, allowLarge),
+            () => go(allowLarge),
+            allowLarge ? undefined : () => go(true),
+          )
           if (!r) return
           const title = restored ? t('dialogs.restored', { mod: name, version }) : t('dialogs.updated', { mod: name })
           if (before && !before.enabled) {

@@ -664,6 +664,19 @@ impl Engine {
         disable_first: &[String],
         progress: Progress,
     ) -> Result<Report> {
+        self.apply_with_options(t, catalog, steps, disable_first, false, progress)
+    }
+
+    /// Like [`Self::apply`], optionally allowing archives larger than the default size limit when the user confirmed.
+    pub fn apply_with_options(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        steps: &[PlannedMod],
+        disable_first: &[String],
+        allow_large: bool,
+        progress: Progress,
+    ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
         // Download and verify everything before touching the build.
         let mut items: BTreeMap<String, (Item, ModVersion)> = BTreeMap::new();
@@ -679,12 +692,13 @@ impl Engine {
                 .version(&s.version)
                 .ok_or_else(|| Error::NotFound(format!("{} {}", s.key, s.version)))?
                 .clone();
-            let item = library::ensure(
+            let item = library::ensure_with_limit(
                 self.http.as_ref(),
                 &self.dirs,
                 &s.key,
                 &s.version,
                 &v.asset,
+                allow_large,
                 progress,
             )?;
             items.insert(s.key.clone(), (item, v));
@@ -1044,11 +1058,24 @@ impl Engine {
         version: Option<&str>,
         progress: Progress,
     ) -> Result<Report> {
+        self.update_with_options(t, catalog, key, version, false, progress)
+    }
+
+    /// Like [`Self::update`], optionally allowing archives larger than the default size limit when the user confirmed.
+    pub fn update_with_options(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        key: &str,
+        version: Option<&str>,
+        allow_large: bool,
+        progress: Progress,
+    ) -> Result<Report> {
         let plan = self.plan_install(t, catalog, key, version)?;
         if let Some(why) = plan.blocked {
             return Err(Error::Conflict(why));
         }
-        self.apply(t, catalog, &plan.steps, &[], progress)
+        self.apply_with_options(t, catalog, &plan.steps, &[], allow_large, progress)
     }
 
     /// The version to go back to: the newest one older than the installed one.

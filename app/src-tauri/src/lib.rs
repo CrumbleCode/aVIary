@@ -359,6 +359,7 @@ async fn apply(
     app: AppState<'_>,
     steps: Vec<PlannedMod>,
     disable_first: Vec<String>,
+    allow_large: Option<bool>,
 ) -> Res<Report> {
     let app = app.inner().clone();
     blocking(move || {
@@ -367,7 +368,14 @@ async fn apply(
         let builds = cat.builds.clone();
         let t = s.target(&builds, None)?;
         let progress = progress_emitter(handle);
-        Ok(s.engine.apply(t, &cat, &steps, &disable_first, &progress)?)
+        Ok(s.engine.apply_with_options(
+            t,
+            &cat,
+            &steps,
+            &disable_first,
+            allow_large.unwrap_or(false),
+            &progress,
+        )?)
     })
     .await
 }
@@ -397,6 +405,7 @@ async fn update_mod(
     app: AppState<'_>,
     key: String,
     version: Option<String>,
+    allow_large: Option<bool>,
 ) -> Res<Report> {
     let app = app.inner().clone();
     blocking(move || {
@@ -405,8 +414,14 @@ async fn update_mod(
         let builds = cat.builds.clone();
         let t = s.target(&builds, None)?;
         let progress = progress_emitter(handle);
-        Ok(s.engine
-            .update(t, &cat, &key, version.as_deref(), &progress)?)
+        Ok(s.engine.update_with_options(
+            t,
+            &cat,
+            &key,
+            version.as_deref(),
+            allow_large.unwrap_or(false),
+            &progress,
+        )?)
     })
     .await
 }

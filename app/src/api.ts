@@ -299,10 +299,12 @@ export const api = {
   catalog: (refresh = false) => invoke<Catalog>('catalog', { refresh }),
   installed: () => invoke<Installed | null>('installed'),
   planInstall: (key: string, version?: string) => invoke<InstallPlan>('plan_install', { key, version: version ?? null }),
-  apply: (steps: PlannedMod[], disableFirst: string[] = []) => invoke<Report>('apply', { steps, disableFirst }),
+  apply: (steps: PlannedMod[], disableFirst: string[] = [], allowLarge = false) =>
+    invoke<Report>('apply', { steps, disableFirst, allowLarge }),
   setEnabled: (key: string, enabled: boolean, cascade = false, disableFirst: string[] = []) =>
     invoke<Report>('set_enabled', { key, enabled, cascade, disableFirst }),
-  updateMod: (key: string, version?: string) => invoke<Report>('update_mod', { key, version: version ?? null }),
+  updateMod: (key: string, version?: string, allowLarge = false) =>
+    invoke<Report>('update_mod', { key, version: version ?? null, allowLarge }),
   refreshInstalled: () => invoke<Report>('refresh_installed'),
   previousVersion: (key: string) => invoke<string | null>('previous_version', { key }),
   uninstall: (key: string, cascade = false) => invoke<Report>('uninstall', { key, cascade }),

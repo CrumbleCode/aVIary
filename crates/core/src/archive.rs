@@ -8,11 +8,11 @@ use std::path::Path;
 use crate::error::{Error, IoContext, Result};
 use crate::paths::check_relative;
 
-/// Largest archive aVIary accepts (compressed).
+/// Largest archive aVIary accepts by default (compressed).
 pub const MAX_ARCHIVE_BYTES: u64 = 300 * 1024 * 1024;
-/// Largest total size after extraction.
+/// Largest total size after extraction by default.
 pub const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
-/// Largest single file in an archive (an app runtime such as a bundled Python DLL can pass 100 MB).
+/// Largest single file in an archive by default (an app runtime such as a bundled Python DLL can pass 100 MB).
 pub const MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 20_000;
 /// Compression ratio above which an entry is treated as a zip bomb.
@@ -74,14 +74,14 @@ pub fn single_name(url: &str) -> Result<String> {
     Ok(name)
 }
 
-fn single_entry(file: &Path, url: &str) -> Result<Entry> {
+fn single_entry(file: &Path, url: &str, allow_large: bool) -> Result<Entry> {
     let name = single_name(url)?;
     if is_game_file(&name) {
         return Err(Error::UnsafeArchive(format!("'{name}' is a game file")));
     }
     let size = fs::metadata(file).ctx(|| file.display().to_string())?.len();
-    if size > MAX_FILE_BYTES {
-        return Err(Error::UnsafeArchive(format!(
+    if !allow_large && size > MAX_FILE_BYTES {
+        return Err(Error::TooLarge(format!(
             "'{name}' is larger than {} MB",
             MAX_FILE_BYTES >> 20
         )));
@@ -94,16 +94,26 @@ pub fn list_any(file: &Path, url: &str) -> Result<Vec<Entry>> {
     if is_zip(file)? {
         list(file)
     } else {
-        Ok(vec![single_entry(file, url)?])
+        Ok(vec![single_entry(file, url, false)?])
     }
 }
 
 /// Like [`extract`], but a download that is not a zip is copied in as one file named after its URL.
 pub fn extract_any(file: &Path, dest: &Path, url: &str) -> Result<Vec<Entry>> {
+    extract_any_with_limit(file, dest, url, false)
+}
+
+/// Like [`extract_any`], optionally skipping the default archive/file size caps when the user confirmed.
+pub fn extract_any_with_limit(
+    file: &Path,
+    dest: &Path,
+    url: &str,
+    allow_large: bool,
+) -> Result<Vec<Entry>> {
     if is_zip(file)? {
-        return extract(file, dest);
+        return extract_with_limit(file, dest, allow_large);
     }
-    let e = single_entry(file, url)?;
+    let e = single_entry(file, url, allow_large)?;
     fs::create_dir_all(dest).ctx(|| format!("creating {}", dest.display()))?;
     fs::copy(file, dest.join(&e.path)).ctx(|| format!("writing {}", e.path))?;
     Ok(vec![e])
@@ -112,9 +122,14 @@ pub fn extract_any(file: &Path, dest: &Path, url: &str) -> Result<Vec<Entry>> {
 /// Lists the files in a zip and checks it: no path escapes, no links, no game files, size limits,
 /// no zip bombs, no duplicate names (Windows is case-insensitive), no encrypted entries.
 pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
+    list_with_limit(zip_path, false)
+}
+
+/// Like [`list`], optionally skipping the default archive/file size caps when the user confirmed.
+pub fn list_with_limit(zip_path: &Path, allow_large: bool) -> Result<Vec<Entry>> {
     let meta = fs::metadata(zip_path).ctx(|| format!("reading {}", zip_path.display()))?;
-    if meta.len() > MAX_ARCHIVE_BYTES {
-        return Err(Error::UnsafeArchive(format!(
+    if !allow_large && meta.len() > MAX_ARCHIVE_BYTES {
+        return Err(Error::TooLarge(format!(
             "archive is larger than {} MB",
             MAX_ARCHIVE_BYTES >> 20
         )));
@@ -163,8 +178,8 @@ pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
             )));
         }
         let size = e.size();
-        if size > MAX_FILE_BYTES {
-            return Err(Error::UnsafeArchive(format!(
+        if !allow_large && size > MAX_FILE_BYTES {
+            return Err(Error::TooLarge(format!(
                 "'{raw}' is larger than {} MB",
                 MAX_FILE_BYTES >> 20
             )));
@@ -176,10 +191,8 @@ pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
             )));
         }
         total += size;
-        if total > MAX_EXTRACTED_BYTES {
-            return Err(Error::UnsafeArchive(
-                "archive unpacks to more than 1 GB".into(),
-            ));
+        if !allow_large && total > MAX_EXTRACTED_BYTES {
+            return Err(Error::TooLarge("archive unpacks to more than 1 GB".into()));
         }
         out.push(Entry { path: raw, size });
     }
@@ -193,7 +206,12 @@ pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
 /// Extracts a checked zip into `dest` (which must not exist yet). Every entry is re-checked while
 /// writing, and the bytes written are capped at the declared size.
 pub fn extract(zip_path: &Path, dest: &Path) -> Result<Vec<Entry>> {
-    let entries = list(zip_path)?;
+    extract_with_limit(zip_path, dest, false)
+}
+
+/// Like [`extract`], optionally skipping the default archive/file size caps when the user confirmed.
+pub fn extract_with_limit(zip_path: &Path, dest: &Path, allow_large: bool) -> Result<Vec<Entry>> {
+    let entries = list_with_limit(zip_path, allow_large)?;
     let file = fs::File::open(zip_path).ctx(|| format!("opening {}", zip_path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| Error::UnsafeArchive(e.to_string()))?;
     fs::create_dir_all(dest).ctx(|| format!("creating {}", dest.display()))?;

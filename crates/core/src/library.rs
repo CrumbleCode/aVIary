@@ -74,10 +74,29 @@ pub fn ensure(
     asset: &Asset,
     progress: Progress,
 ) -> Result<Item> {
+    ensure_with_limit(http, dirs, key, version, asset, false, progress)
+}
+
+/// Like [`ensure`], optionally allowing archives larger than [`MAX_ARCHIVE_BYTES`] when the user confirmed.
+pub fn ensure_with_limit(
+    http: &dyn Http,
+    dirs: &DataDirs,
+    key: &str,
+    version: &str,
+    asset: &Asset,
+    allow_large: bool,
+    progress: Progress,
+) -> Result<Item> {
     if let Some(item) = get(dirs, key, version)
         && (asset.sha256.is_empty() || item.meta.asset_sha256 == asset.sha256)
     {
         return Ok(item);
+    }
+    if !allow_large && asset.size > MAX_ARCHIVE_BYTES {
+        return Err(Error::TooLarge(format!(
+            "archive is larger than {} MB",
+            MAX_ARCHIVE_BYTES >> 20
+        )));
     }
     let part = dirs
         .downloads()
@@ -85,6 +104,8 @@ pub fn ensure(
     let _ = fs::remove_file(&part);
     let max = if asset.size > 0 {
         asset.size
+    } else if allow_large {
+        u64::MAX
     } else {
         MAX_ARCHIVE_BYTES
     };
@@ -113,14 +134,15 @@ pub fn ensure(
     remove_tree(&dir)?;
     let tmp = dir.with_extension("extracting");
     remove_tree(&tmp)?;
-    let entries = match archive::extract_any(&part, &tmp.join("files"), &asset.url) {
-        Ok(e) => e,
-        Err(e) => {
-            let _ = remove_tree(&tmp);
-            let _ = fs::remove_file(&part);
-            return Err(e);
-        }
-    };
+    let entries =
+        match archive::extract_any_with_limit(&part, &tmp.join("files"), &asset.url, allow_large) {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = remove_tree(&tmp);
+                let _ = fs::remove_file(&part);
+                return Err(e);
+            }
+        };
     let mut file_hashes = BTreeMap::new();
     for e in &entries {
         let mut p = tmp.join("files");
