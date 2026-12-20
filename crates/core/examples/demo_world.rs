@@ -79,6 +79,7 @@ fn entry(dir: &Path, m: &M) -> ModEntry {
                     sha256: crypto::sha256_file(&zp).unwrap(),
                     size: fs::metadata(&zp).unwrap().len(),
                 },
+                fallback_assets: vec![],
                 builds: BTreeMap::from([("larpcity".to_string(), m.status)]),
                 install: m
                     .install

@@ -679,14 +679,49 @@ impl Engine {
                 .version(&s.version)
                 .ok_or_else(|| Error::NotFound(format!("{} {}", s.key, s.version)))?
                 .clone();
-            let item = library::ensure(
-                self.http.as_ref(),
-                &self.dirs,
-                &s.key,
-                &s.version,
-                &v.asset,
-                progress,
-            )?;
+            let cached_fallback =
+                if v.installer.is_none() && v.install.is_empty() && !v.fallback_assets.is_empty() {
+                    library::get(&self.dirs, &s.key, &s.version).filter(|cached| {
+                        v.fallback_assets.iter().any(|alt| {
+                            !alt.sha256.is_empty() && cached.meta.asset_sha256 == alt.sha256
+                        }) && !guess(&cached.meta.entries).uncertain
+                    })
+                } else {
+                    None
+                };
+            let mut item = match cached_fallback {
+                Some(cached) => cached,
+                None => library::ensure(
+                    self.http.as_ref(),
+                    &self.dirs,
+                    &s.key,
+                    &s.version,
+                    &v.asset,
+                    progress,
+                )?,
+            };
+            if v.installer.is_none() && v.install.is_empty() && guess(&item.meta.entries).uncertain
+            {
+                for alt in &v.fallback_assets {
+                    if alt.sha256.is_empty() || item.meta.asset_sha256 != alt.sha256 {
+                        let _ = crate::archive::remove_tree(&library::version_dir(
+                            &self.dirs, &s.key, &s.version,
+                        ));
+                    }
+                    if let Ok(alt_item) = library::ensure(
+                        self.http.as_ref(),
+                        &self.dirs,
+                        &s.key,
+                        &s.version,
+                        alt,
+                        progress,
+                    ) && !guess(&alt_item.meta.entries).uncertain
+                    {
+                        item = alt_item;
+                        break;
+                    }
+                }
+            }
             items.insert(s.key.clone(), (item, v));
         }
 

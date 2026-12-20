@@ -237,6 +237,9 @@ pub struct ModVersion {
     #[serde(default)]
     pub released: String,
     pub asset: Asset,
+    /// Alternate release assets (e.g. a standalone `.dll` when a `.zip` turns out to be for Linux).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_assets: Vec<Asset>,
     #[serde(default)]
     pub builds: BTreeMap<String, BuildStatus>,
     pub install: Vec<InstallRule>,

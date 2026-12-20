@@ -1179,6 +1179,7 @@ fn draft(
                 sha256: sha,
                 size,
             },
+            fallback_assets: vec![],
             builds: BTreeMap::new(),
             install: g.rules.clone(),
             keep_on_update: vec![],

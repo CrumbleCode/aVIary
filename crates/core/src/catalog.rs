@@ -400,23 +400,67 @@ const GH_HEADERS: [(&str, &str); 2] = [
     ("X-GitHub-Api-Version", "2022-11-28"),
 ];
 
-/// Picks the zip that fits the build best: one whose name mentions the build, else the first zip.
-pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Option<&'a GhAsset> {
-    let zips: Vec<&GhAsset> = assets
+fn is_other_platform_asset(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["linux", "pengvin", "macos", "darwin", "-source", "_source"]
         .iter()
-        .filter(|a| a.name.to_lowercase().ends_with(".zip"))
-        .collect();
-    if let Some(b) = preferred_build {
-        let b = b.to_lowercase();
-        let alias = match b.as_str() {
-            "larpcity" | "larp-more-better" => "larp",
-            other => other,
-        };
-        if let Some(a) = zips.iter().find(|a| a.name.to_lowercase().contains(alias)) {
-            return Some(a);
-        }
+        .any(|tag| lower.contains(tag))
+}
+
+fn asset_from_gh(a: &GhAsset) -> Asset {
+    let sha = a
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .unwrap_or("")
+        .to_string();
+    Asset {
+        url: a.browser_download_url.clone(),
+        sha256: sha,
+        size: a.size,
     }
-    zips.into_iter().next()
+}
+
+/// Orders candidate release assets (`.zip`, `.dll`, `.asi`) best-first for a Windows build:
+/// build-matching zips, other zips, standalone `.dll`/`.asi`, and finally other-platform archives.
+pub fn pick_assets<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Vec<&'a GhAsset> {
+    let alias = preferred_build.map(|b| {
+        let b = b.to_lowercase();
+        match b.as_str() {
+            "larpcity" | "larp-more-better" => "larp".to_string(),
+            other => other.to_string(),
+        }
+    });
+    let mut ranked: Vec<(u8, usize, &'a GhAsset)> = assets
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let lower = a.name.to_lowercase();
+            let is_zip = lower.ends_with(".zip");
+            let is_loadable = lower.ends_with(".dll") || lower.ends_with(".asi");
+            if !is_zip && !is_loadable {
+                return None;
+            }
+            let other_os = is_other_platform_asset(&lower);
+            let matches_build = alias.as_deref().is_some_and(|al| lower.contains(al));
+            let rank = match (other_os, is_zip, matches_build) {
+                (false, true, true) => 0,
+                (false, true, false) => 1,
+                (false, false, true) => 2,
+                (false, false, false) => 3,
+                (true, true, _) => 4,
+                (true, false, _) => 5,
+            };
+            Some((rank, i, a))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, i, _)| (*rank, *i));
+    ranked.into_iter().map(|(_, _, a)| a).collect()
+}
+
+/// Picks the asset that fits the build best.
+pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Option<&'a GhAsset> {
+    pick_assets(assets, preferred_build).into_iter().next()
 }
 
 /// Turns a GitHub repo's releases into a catalog entry. Install rules stay empty: they are guessed from
@@ -451,15 +495,10 @@ pub fn github_entry(
     let mut downloads = 0;
     for rel in releases.iter().filter(|r| !r.draft) {
         downloads += rel.assets.iter().map(|a| a.download_count).sum::<u64>();
-        let Some(a) = pick_asset(&rel.assets, preferred_build) else {
+        let picked = pick_assets(&rel.assets, preferred_build);
+        let Some((first, rest)) = picked.split_first() else {
             continue;
         };
-        let sha = a
-            .digest
-            .as_deref()
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .unwrap_or("")
-            .to_string();
         let mut changelog = Text::new();
         if let Some(b) = rel.body.as_ref().filter(|b| !b.trim().is_empty()) {
             changelog.insert("en".into(), b.chars().take(4000).collect());
@@ -473,11 +512,8 @@ pub fn github_entry(
                 .chars()
                 .take(10)
                 .collect(),
-            asset: Asset {
-                url: a.browser_download_url.clone(),
-                sha256: sha,
-                size: a.size,
-            },
+            asset: asset_from_gh(first),
+            fallback_assets: rest.iter().map(|a| asset_from_gh(a)).collect(),
             builds: Default::default(),
             install: vec![],
             keep_on_update: vec![],
@@ -493,7 +529,7 @@ pub fn github_entry(
     }
     if versions.is_empty() {
         return Err(Error::NotFound(format!(
-            "{owner}/{repo} has no release with a .zip file"
+            "{owner}/{repo} has no release with a .zip, .dll, or .asi file"
         )));
     }
     let mut summary = Text::new();
@@ -613,5 +649,20 @@ mod tests {
             pick_asset(&assets, Some("vodka")).unwrap().name,
             "K-larp.zip"
         );
+
+        let nsfwear = vec![
+            a("nsfwear-0.2.0-source.tar.gz"),
+            a("nsfwear.dll"),
+            a("NSFWear.zip"),
+            a("SHA256SUMS.txt"),
+        ];
+        let names: Vec<&str> = pick_assets(&nsfwear, Some("vodka"))
+            .into_iter()
+            .map(|x| x.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["NSFWear.zip", "nsfwear.dll"]);
+
+        let dll_only = vec![a("mod.dll"), a("SHA256SUMS.txt")];
+        assert_eq!(pick_asset(&dll_only, None).unwrap().name, "mod.dll");
     }
 }
