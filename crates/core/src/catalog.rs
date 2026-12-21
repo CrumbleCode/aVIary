@@ -141,6 +141,11 @@ fn fetch_cached(
 }
 
 /// Loads a signed index: `url` and `url + ".sig"`. With `public_key` the signature must match.
+///
+/// Each URL has a cache of its own, and a URL whose list or signature is wrong is skipped for the next
+/// one: just after a publish, GitHub's raw CDN can serve the new list with the old signature for
+/// minutes, while the API already serves both new. When no URL gives a list that checks out, the last
+/// list that did is used, so a moment like that never empties the catalog.
 fn load_index(
     http: &dyn Http,
     dirs: &DataDirs,
@@ -149,42 +154,95 @@ fn load_index(
     public_key: Option<&str>,
 ) -> Result<(Index, bool)> {
     let mut last = Error::Network("no URL".into());
-    for url in urls {
-        let raw_header: &[(&str, &str)] = if url.starts_with("https://api.github.com/") {
-            &[("Accept", "application/vnd.github.raw")]
+    let mut network_only = true;
+    for (i, url) in urls.iter().enumerate() {
+        let name = if i == 0 {
+            cache_name.to_string()
         } else {
-            &[]
+            format!("{cache_name}-{i}")
         };
-        let fetched = fetch_cached(http, dirs, &format!("{cache_name}.json"), url, raw_header)
-            .and_then(|(body, stale)| {
-                let sig = match public_key {
-                    Some(_) => Some(
-                        fetch_cached(
-                            http,
-                            dirs,
-                            &format!("{cache_name}.json.sig"),
-                            &sig_url(url),
-                            raw_header,
-                        )?
-                        .0,
-                    ),
-                    None => None,
-                };
-                Ok((body, sig, stale))
-            });
-        match fetched {
-            Ok((body, sig, stale)) => {
-                if let (Some(pk), Some(sig)) = (public_key, sig) {
-                    crypto::verify(pk, &body, &String::from_utf8_lossy(&sig))?;
+        match fetch_index(http, dirs, &name, url, public_key) {
+            Ok((body, sig, index, stale)) => {
+                if !stale {
+                    keep_good(dirs, cache_name, &body, sig.as_deref());
                 }
-                let index: Index = serde_json::from_slice(&body)
-                    .map_err(|e| Error::Invalid(format!("index: {e}")))?;
                 return Ok((index, stale));
             }
-            Err(e) => last = e,
+            Err(e) => {
+                if !matches!(e, Error::Network(_)) {
+                    network_only = false;
+                    tracing::warn!("mod list from {url} refused: {e}");
+                }
+                last = e;
+            }
         }
     }
+    if !network_only && let Some(index) = last_good(dirs, cache_name, public_key) {
+        return Ok((index, false));
+    }
     Err(last)
+}
+
+type FetchedIndex = (Vec<u8>, Option<Vec<u8>>, Index, bool);
+
+/// One URL of [`load_index`]: the list, its signature (when a key is given), the parsed list, and
+/// whether it came from the cache because the network failed.
+fn fetch_index(
+    http: &dyn Http,
+    dirs: &DataDirs,
+    name: &str,
+    url: &str,
+    public_key: Option<&str>,
+) -> Result<FetchedIndex> {
+    let raw_header: &[(&str, &str)] = if url.starts_with("https://api.github.com/") {
+        &[("Accept", "application/vnd.github.raw")]
+    } else {
+        &[]
+    };
+    let (body, stale) = fetch_cached(http, dirs, &format!("{name}.json"), url, raw_header)?;
+    let sig = match public_key {
+        Some(pk) => {
+            let (sig, _) = fetch_cached(
+                http,
+                dirs,
+                &format!("{name}.json.sig"),
+                &sig_url(url),
+                raw_header,
+            )?;
+            crypto::verify(pk, &body, &String::from_utf8_lossy(&sig))?;
+            Some(sig)
+        }
+        None => None,
+    };
+    let index: Index =
+        serde_json::from_slice(&body).map_err(|e| Error::Invalid(format!("index: {e}")))?;
+    Ok((body, sig, index, stale))
+}
+
+/// Saves a list that checked out, for [`last_good`].
+fn keep_good(dirs: &DataDirs, cache_name: &str, body: &[u8], sig: Option<&[u8]>) {
+    let dir = dirs.cache();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(format!("{cache_name}.good.json")), body);
+    match sig {
+        Some(s) => {
+            let _ = std::fs::write(dir.join(format!("{cache_name}.good.json.sig")), s);
+        }
+        None => {
+            let _ = std::fs::remove_file(dir.join(format!("{cache_name}.good.json.sig")));
+        }
+    }
+}
+
+/// The last list that checked out, checked again (the file could have been changed on disk).
+fn last_good(dirs: &DataDirs, cache_name: &str, public_key: Option<&str>) -> Option<Index> {
+    let dir = dirs.cache();
+    let body = std::fs::read(dir.join(format!("{cache_name}.good.json"))).ok()?;
+    if let Some(pk) = public_key {
+        let sig = std::fs::read(dir.join(format!("{cache_name}.good.json.sig"))).ok()?;
+        crypto::verify(pk, &body, &String::from_utf8_lossy(&sig)).ok()?;
+    }
+    serde_json::from_slice(&body).ok()
 }
 
 /// `index.json` -> `index.json.sig`, keeping a query string (`?ref=...`) at the end.
@@ -590,6 +648,104 @@ pub fn write_signed_index(index: &Index, secret_key: &str, out_dir: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Serves fixed bodies by URL; a missing URL is a network failure.
+    struct FakeHttp(Mutex<BTreeMap<String, Vec<u8>>>);
+
+    impl FakeHttp {
+        fn new(pairs: &[(&str, &[u8])]) -> Self {
+            FakeHttp(Mutex::new(
+                pairs
+                    .iter()
+                    .map(|(u, b)| (u.to_string(), b.to_vec()))
+                    .collect(),
+            ))
+        }
+        fn set(&self, url: &str, body: &[u8]) {
+            self.0.lock().unwrap().insert(url.into(), body.to_vec());
+        }
+    }
+
+    impl Http for FakeHttp {
+        fn get(&self, url: &str, _: &[(&str, &str)], _: Option<&str>) -> Result<Fetched> {
+            match self.0.lock().unwrap().get(url) {
+                Some(b) => Ok(Fetched::Body {
+                    bytes: b.clone(),
+                    etag: None,
+                }),
+                None => Err(Error::Network(format!("{url} unreachable"))),
+            }
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &Path,
+            _: u64,
+            _: crate::net::Progress,
+        ) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    fn list(generated: &str) -> Vec<u8> {
+        format!(r#"{{"schema":1,"generated":"{generated}","builds":[],"mods":[]}}"#).into_bytes()
+    }
+
+    const CDN: &str = "https://cdn/index.json";
+    const API: &str = "https://api/index.json";
+
+    #[test]
+    fn a_wrong_signature_falls_through_to_the_next_url_and_then_the_last_good_list() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        let (old, new) = (list("old"), list("new"));
+        let (old_sig, new_sig) = (
+            crypto::sign(&secret, &old).unwrap(),
+            crypto::sign(&secret, &new).unwrap(),
+        );
+        let urls = [CDN.to_string(), API.to_string()];
+        let http = FakeHttp::new(&[
+            (CDN, &old),
+            ("https://cdn/index.json.sig", old_sig.as_bytes()),
+        ]);
+        let (i, _) = load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap();
+        assert_eq!(i.generated, "old");
+
+        // Just after a publish: the CDN has the new list with the old signature, the API has both new.
+        http.set(CDN, &new);
+        http.set(API, &new);
+        http.set("https://api/index.json.sig", new_sig.as_bytes());
+        let (i, stale) = load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap();
+        assert_eq!((i.generated.as_str(), stale), ("new", false));
+
+        // Neither checks out: the last list that did is used.
+        http.set("https://api/index.json.sig", old_sig.as_bytes());
+        let (i, _) = load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap();
+        assert_eq!(i.generated, "new");
+
+        // Without a good copy the error is told.
+        std::fs::remove_file(dirs.cache().join("official-index.good.json")).unwrap();
+        let e = load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap_err();
+        assert_eq!(e.kind(), "bad_signature");
+    }
+
+    #[test]
+    fn a_tampered_good_copy_is_not_used() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        let good = list("good");
+        let sig = crypto::sign(&secret, &good).unwrap();
+        let urls = [CDN.to_string()];
+        let http = FakeHttp::new(&[(CDN, &good), ("https://cdn/index.json.sig", sig.as_bytes())]);
+        load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap();
+        std::fs::write(dirs.cache().join("official-index.good.json"), list("evil")).unwrap();
+        http.set(CDN, &list("other"));
+        assert!(load_index(&http, &dirs, "official-index", &urls, Some(&public)).is_err());
+    }
 
     #[test]
     fn sig_url_keeps_query() {
