@@ -5,17 +5,7 @@ import { HardDriveDownload, Square, Trash2 } from 'lucide-react'
 import { api, tr, type ExtraSpec, type InstalledMod } from '../api'
 import { Dialog } from './Dialog'
 import { useRefresh } from '../hooks/data'
-
-function bytes(n: number, lang: string): string {
-  const units = ['B', 'KB', 'MB', 'GB']
-  let i = 0
-  let v = n
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024
-    i++
-  }
-  return `${v.toLocaleString(lang, { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`
-}
+import { bytes } from '../bytes'
 
 /** The one extra being set up, kept outside React so it survives leaving the page. */
 type Run = { key: string; id: string; lines: string[]; error?: string; stopped?: boolean; done?: boolean }

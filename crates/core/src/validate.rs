@@ -180,7 +180,10 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
             ));
         }
         if v.asset.size == 0 || v.asset.size > archive::MAX_ARCHIVE_BYTES {
-            p.push(format!("{tag}: size must be between 1 byte and 300 MB"));
+            p.push(format!(
+                "{tag}: size must be between 1 byte and {} GB",
+                archive::MAX_ARCHIVE_BYTES >> 30
+            ));
         }
         match &v.installer {
             None if v.install.is_empty() => p.push(format!("{tag}: needs install rules")),

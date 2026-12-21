@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { listen } from '@tauri-apps/api/event'
 import { api, toUiError, tr, type CatalogMod, type InstallPlan, type Report, type UiError } from '../api'
 import { Dialog } from '../components/Dialog'
+import { bytes } from '../bytes'
 import { ErrorBox } from '../components/ErrorBox'
 import { ConflictIcon, Loading, SuccessIcon } from '../components/Visuals'
 import { useBoot, useInstalled, useRefresh } from '../hooks/data'
@@ -173,6 +174,35 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             then: () => void apply(disableFirst),
           })
         }
+        // A large download (models, textures): its size and disk space first; no room, no start.
+        const askLarge = (disableFirst: string[]) => {
+          const big = p.warnings.find((w) => w.kind === 'large_download')
+          if (!big || big.kind !== 'large_download') return askUnverified(disableFirst)
+          const size = bytes(big.bytes, lang)
+          const need = bytes(big.need, lang)
+          if (!big.enough_space) {
+            return setStep({
+              kind: 'confirm',
+              title: t('dialogs.largeNoSpaceTitle'),
+              text: [t('dialogs.largeNoSpace', { mod: name, size, need, free: bytes(big.free ?? 0, lang) })],
+              yes: t('common.tryAgain'),
+              then: go,
+            })
+          }
+          setStep({
+            kind: 'confirm',
+            title: t('dialogs.largeTitle'),
+            text: [
+              t('dialogs.largeText', { mod: name, size }),
+              t('dialogs.largeSpace', {
+                need,
+                free: big.free === null ? '?' : bytes(big.free, lang),
+              }),
+            ],
+            yes: t('dialogs.largeYes', { size }),
+            then: () => askUnverified(disableFirst),
+          })
+        }
         const askUnverified = (disableFirst: string[]) => {
           const unv = p.warnings.filter((w) => w.kind === 'unverified')
           if (unv.length === 0) return askDeps(disableFirst)
@@ -192,17 +222,17 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             b: { key: c.other_key, name: c.other_name },
             pick: (key) => {
               if (key === c.other_key) return close()
-              askUnverified(p.conflicts.map((x) => x.other_key))
+              askLarge(p.conflicts.map((x) => x.other_key))
             },
           })
           return
         }
         if (toDo.length === 0) return close()
-        askUnverified([])
+        askLarge([])
       }
       go()
     },
-    [t, withSafety, fail, exec, succeed, close],
+    [t, lang, withSafety, fail, exec, succeed, close],
   )
 
   // The same rule as the backend: mods that need it, and mods that run on its copy of a helper and

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use aviary_core::catalog::{Catalog, CatalogMod, Trust, default_builds};
 use aviary_core::config::{Install, Origin};
 use aviary_core::crypto::sha256_file;
-use aviary_core::engine::{Action, Engine, ProcessProbe, Target};
+use aviary_core::engine::{Action, Engine, PlanWarning, ProcessProbe, Target};
 use aviary_core::model::*;
 use aviary_core::net::{Net, file_url};
 use aviary_core::paths::DataDirs;
@@ -679,6 +679,50 @@ fn bad_hash_is_refused_before_extracting() {
         .unwrap_err();
     assert_eq!(err.kind(), "download_corrupt");
     assert!(!w.install.exe_dir().join("mods").exists());
+}
+
+#[test]
+fn large_downloads_are_named_with_their_disk_space() {
+    let mut w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "camera", None)
+        .unwrap();
+    assert!(
+        !plan
+            .warnings
+            .iter()
+            .any(|x| matches!(x, PlanWarning::LargeDownload { .. }))
+    );
+    // A texture pack of 600 MB: said beforehand, with about twice that on disk.
+    let big = 600 * 1024 * 1024;
+    w.catalog
+        .mods
+        .iter_mut()
+        .find(|m| m.key == "camera")
+        .unwrap()
+        .entry
+        .versions[0]
+        .asset
+        .size = big;
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "camera", None)
+        .unwrap();
+    let found = plan.warnings.iter().find_map(|x| match x {
+        PlanWarning::LargeDownload { bytes, need, .. } => Some((*bytes, *need)),
+        _ => None,
+    });
+    assert_eq!(found, Some((big, 2 * big)));
 }
 
 #[test]
