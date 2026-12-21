@@ -8,12 +8,15 @@ use std::path::Path;
 use crate::error::{Error, IoContext, Result};
 use crate::paths::check_relative;
 
-/// Largest archive aVIary accepts (compressed).
-pub const MAX_ARCHIVE_BYTES: u64 = 300 * 1024 * 1024;
+/// Largest archive aVIary accepts (compressed). Mods with models and textures pass 300 MB; GitHub's own
+/// limit for a release file is 2 GB.
+pub const MAX_ARCHIVE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Largest total size after extraction.
-pub const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
-/// Largest single file in an archive (an app runtime such as a bundled Python DLL can pass 100 MB).
-pub const MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
+pub const MAX_EXTRACTED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+/// Largest single file in an archive (a texture or model pack can be one big file).
+pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Downloads past this size are named before they start, with the disk space they take.
+pub const LARGE_DOWNLOAD_BYTES: u64 = 300 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 20_000;
 /// Compression ratio above which an entry is treated as a zip bomb.
 const MAX_RATIO: u64 = 200;
@@ -177,9 +180,10 @@ pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
         }
         total += size;
         if total > MAX_EXTRACTED_BYTES {
-            return Err(Error::UnsafeArchive(
-                "archive unpacks to more than 1 GB".into(),
-            ));
+            return Err(Error::UnsafeArchive(format!(
+                "archive unpacks to more than {} GB",
+                MAX_EXTRACTED_BYTES >> 30
+            )));
         }
         out.push(Entry { path: raw, size });
     }

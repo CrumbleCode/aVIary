@@ -92,6 +92,9 @@ pub struct PlannedMod {
     pub kind: ModKind,
 }
 
+/// Free space kept spare when a large download is checked against the disk.
+const SPACE_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PlanConflict {
     pub new_key: String,
@@ -133,6 +136,15 @@ pub enum PlanWarning {
     },
     ForeignFile {
         path: String,
+    },
+    /// The download is large (models, textures): its size and the disk space it takes, said beforehand.
+    /// `need`: the library keeps the unpacked files and the game folder gets a copy, so about twice the
+    /// download. `free`: free space on the library's drive, when known.
+    LargeDownload {
+        bytes: u64,
+        need: u64,
+        free: Option<u64>,
+        enough_space: bool,
     },
     /// `host` brings its own copy of `helper`: `mods` run on it, and `off` (the helper itself) goes off.
     /// `own`: someone else's copy of the helper in the mods folder (VIctory Bogdy's), which goes off too.
@@ -517,7 +529,41 @@ impl Engine {
                 }
             }
         }
+        let bytes = self.download_bytes(catalog, &plan.steps);
+        if bytes > crate::archive::LARGE_DOWNLOAD_BYTES {
+            let (need, free) = self.space_for(bytes);
+            plan.warnings.push(PlanWarning::LargeDownload {
+                bytes,
+                need,
+                free,
+                enough_space: free.is_none_or(|f| f >= need + SPACE_MARGIN_BYTES),
+            });
+        }
         Ok(plan)
+    }
+
+    /// Bytes still to download for these steps: versions that are not in the library yet.
+    fn download_bytes(&self, catalog: &Catalog, steps: &[PlannedMod]) -> u64 {
+        steps
+            .iter()
+            .filter(|s| matches!(s.action, Action::Install | Action::Update))
+            .filter_map(|s| {
+                let v = catalog.get(&s.key)?.entry.version(&s.version)?;
+                let have = library::get(&self.dirs, &s.key, &s.version).is_some_and(|i| {
+                    v.asset.sha256.is_empty() || i.meta.asset_sha256 == v.asset.sha256
+                });
+                (!have).then_some(v.asset.size)
+            })
+            .sum()
+    }
+
+    /// Disk space a download of `bytes` takes (unpacked in the library and copied into the game, about
+    /// twice the download), and the free space on the library's drive.
+    fn space_for(&self, bytes: u64) -> (u64, Option<u64>) {
+        (
+            bytes.saturating_mul(2),
+            crate::extras::free_space(&self.dirs.library()),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -665,6 +711,14 @@ impl Engine {
         progress: Progress,
     ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
+        // A large download that will not fit stops here, not halfway through unpacking.
+        let bytes = self.download_bytes(catalog, steps);
+        if bytes > crate::archive::LARGE_DOWNLOAD_BYTES
+            && let (need, Some(free)) = self.space_for(bytes)
+            && free < need + SPACE_MARGIN_BYTES
+        {
+            return Err(Error::DiskFull);
+        }
         // Download and verify everything before touching the build.
         let mut items: BTreeMap<String, (Item, ModVersion)> = BTreeMap::new();
         for s in steps

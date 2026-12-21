@@ -400,12 +400,29 @@ const GH_HEADERS: [(&str, &str); 2] = [
     ("X-GitHub-Api-Version", "2022-11-28"),
 ];
 
-/// Picks the zip that fits the build best: one whose name mentions the build, else the first zip.
+/// Release files for another system or the source code, never what a Windows build installs.
+fn other_platform(name: &str) -> bool {
+    [
+        "linux", "pengvin", "macos", "darwin", "-source", "_source", ".tar.gz",
+    ]
+    .iter()
+    .any(|tag| name.contains(tag))
+}
+
+/// Picks the release file that fits the build best: a zip whose name mentions the build, else the first
+/// zip, else a lone plugin (`.dll` or `.asi`) for mods released as one file. Linux and source files are
+/// skipped.
 pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Option<&'a GhAsset> {
-    let zips: Vec<&GhAsset> = assets
-        .iter()
-        .filter(|a| a.name.to_lowercase().ends_with(".zip"))
-        .collect();
+    let named = |exts: &[&str]| -> Vec<&'a GhAsset> {
+        assets
+            .iter()
+            .filter(|a| {
+                let n = a.name.to_lowercase();
+                exts.iter().any(|x| n.ends_with(x)) && !other_platform(&n)
+            })
+            .collect()
+    };
+    let zips = named(&[".zip"]);
     if let Some(b) = preferred_build {
         let b = b.to_lowercase();
         let alias = match b.as_str() {
@@ -416,7 +433,9 @@ pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> O
             return Some(a);
         }
     }
-    zips.into_iter().next()
+    zips.into_iter()
+        .next()
+        .or_else(|| named(&[".dll", ".asi"]).into_iter().next())
 }
 
 /// Turns a GitHub repo's releases into a catalog entry. Install rules stay empty: they are guessed from
@@ -493,7 +512,7 @@ pub fn github_entry(
     }
     if versions.is_empty() {
         return Err(Error::NotFound(format!(
-            "{owner}/{repo} has no release with a .zip file"
+            "{owner}/{repo} has no release with a .zip, .dll or .asi file"
         )));
     }
     let mut summary = Text::new();
@@ -613,5 +632,11 @@ mod tests {
             pick_asset(&assets, Some("vodka")).unwrap().name,
             "K-larp.zip"
         );
+        // Linux builds and source archives are skipped; a lone plugin is taken when there is no zip.
+        let assets = vec![a("Mod-PengVIn.zip"), a("mod.dll"), a("mod-source.tar.gz")];
+        assert_eq!(pick_asset(&assets, None).unwrap().name, "mod.dll");
+        let assets = vec![a("Mod-linux.zip"), a("Mod.zip"), a("mod.dll")];
+        assert_eq!(pick_asset(&assets, None).unwrap().name, "Mod.zip");
+        assert!(pick_asset(&[a("SHA256SUMS.txt")], None).is_none());
     }
 }

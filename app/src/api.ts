@@ -229,6 +229,7 @@ export type PlanWarning =
   | { kind: 'unverified'; key: string; name: string; source: string }
   | { kind: 'hotkey'; key: string; name: string; other: string; hotkey: string }
   | { kind: 'foreign_file'; path: string }
+  | { kind: 'large_download'; bytes: number; need: number; free: number | null; enough_space: boolean }
   | { kind: 'host'; host: string; helper: string; mods: string[]; off: string | null; own?: string[]; loose: string[] }
 
 export interface InstallPlan {
