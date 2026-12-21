@@ -180,11 +180,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           if (!big || big.kind !== 'large_download') return askUnverified(disableFirst)
           const size = bytes(big.bytes, lang)
           const need = bytes(big.need, lang)
+          // The size counts the mods it needs too; say so when there are any.
+          const withNeeded = p.steps.some((s) => s.dependency && (s.action === 'install' || s.action === 'update'))
+          const mod = withNeeded ? t('dialogs.largeWithNeeded', { mod: name }) : name
           if (!big.enough_space) {
             return setStep({
               kind: 'confirm',
               title: t('dialogs.largeNoSpaceTitle'),
-              text: [t('dialogs.largeNoSpace', { mod: name, size, need, free: bytes(big.free ?? 0, lang) })],
+              text: [t('dialogs.largeNoSpace', { mod, size, need, free: bytes(big.free ?? 0, lang) })],
               yes: t('common.tryAgain'),
               then: go,
             })
@@ -193,7 +196,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             kind: 'confirm',
             title: t('dialogs.largeTitle'),
             text: [
-              t('dialogs.largeText', { mod: name, size }),
+              t('dialogs.largeText', { mod, size }),
               t('dialogs.largeSpace', {
                 need,
                 free: big.free === null ? '?' : bytes(big.free, lang),
@@ -492,7 +495,15 @@ function FlowDialogs({ step, progress, close }: { step: Step; progress: number |
     case 'busy':
       return (
         <Dialog open required title={step.label} actions={null}>
-          <Loading label={progress !== null ? t('dialogs.downloading', { percent: progress }) : t('common.loading')} />
+          <Loading
+            label={
+              progress === null
+                ? t('common.loading')
+                : progress >= 100
+                  ? t('dialogs.unpacking')
+                  : t('dialogs.downloading', { percent: progress })
+            }
+          />
           {progress !== null && (
             <div className="progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
               <div style={{ width: `${progress}%` }} />
