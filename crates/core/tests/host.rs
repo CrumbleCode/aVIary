@@ -47,6 +47,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
         version: v.into(),
         released: "2026-12-19".into(),
         asset,
+        fallback_assets: vec![],
         builds: BTreeMap::new(),
         install: install
             .iter()

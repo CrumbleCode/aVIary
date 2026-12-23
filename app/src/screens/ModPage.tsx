@@ -7,7 +7,7 @@ import { useFlow } from '../flow/context'
 import { modLink } from '../links'
 import { TrustBadges } from './Discover'
 import { Toggle } from '../components/Toggle'
-import { ModArt } from '../components/Visuals'
+import { ModImage } from '../components/Visuals'
 import { PopularityFacts } from '../components/Popularity'
 import { Extras } from '../components/Extras'
 
@@ -49,6 +49,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   const mod = catalog.data?.mods.find((m) => m.key === modKey)
   const [picked, setPicked] = useState<string | null>(null)
   const [big, setBig] = useState<string | null>(null)
+  const [broken, setBroken] = useState<string[]>([])
   const [copied, setCopied] = useState(false)
   const back = (
     <button type="button" className="back" onClick={onBack}>
@@ -70,11 +71,13 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   const blocked = fit.fit === 'broken' ? t('mod.notForBuild', { build }) : fit.fit === 'impossible' ? t('fit.impossibleHelp', { build }) : null
   const needs = e.requires.map((r) => catalog.data?.mods.find((m) => m.entry.id === r.id)?.entry.name ?? r.id)
   const checked = mod.trust === 'checked' && v?.reviewed
+  // Screenshots whose link is dead (a repo taken down or moved) are left out.
+  const gallery = e.images.filter((src) => !broken.includes(src))
 
   return (
     <div className="page mod-page">
       <div className="mod-banner">
-        {e.images[0] ? <img src={e.images[0]} alt="" /> : <ModArt name={e.name} />}
+        <ModImage entry={e} />
         {back}
       </div>
       <header className="mod-head">
@@ -209,12 +212,12 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
             </h2>
             <p>{needs.length ? needs.join(', ') : t('mod.needsNothing')}</p>
           </section>
-          {e.images.length > 0 && (
+          {gallery.length > 0 && (
             <section className="panel">
               <div className="gallery">
-                {e.images.map((src) => (
+                {gallery.map((src) => (
                   <button key={src} type="button" className="gallery-item" onClick={() => setBig(src)} aria-label={t('mod.enlarge')}>
-                    <img src={src} alt="" loading="lazy" />
+                    <img src={src} alt="" loading="lazy" onError={() => setBroken((b) => [...b, src])} />
                   </button>
                 ))}
               </div>

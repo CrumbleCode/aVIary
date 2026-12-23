@@ -237,6 +237,10 @@ pub struct ModVersion {
     #[serde(default)]
     pub released: String,
     pub asset: Asset,
+    /// Other files of the same release, tried in turn when aVIary cannot work out where the files of
+    /// `asset` go. Only filled for mods added from a GitHub link; list entries have rules instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_assets: Vec<Asset>,
     #[serde(default)]
     pub builds: BTreeMap<String, BuildStatus>,
     pub install: Vec<InstallRule>,

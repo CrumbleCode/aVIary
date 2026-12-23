@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, toUiError, tr, type InstalledMod, type UiError } from '../api'
-import { EmptyIcon, Loading, ModArt } from '../components/Visuals'
+import { EmptyIcon, Loading, ModArt, ModImage } from '../components/Visuals'
 import { Download, FolderOpen, History, MoreHorizontal, Play, Trash2, Wrench } from 'lucide-react'
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
@@ -160,7 +160,7 @@ export function MyMods({
             return (
               <li key={m.key} className={m.enabled ? 'mod-row' : 'mod-row off'}>
                 <div className="row-thumb">
-                  {c?.entry.images[0] ? <img src={c.entry.images[0]} alt="" className="card-img" /> : <ModArt name={m.name} />}
+                  {c ? <ModImage entry={c.entry} className="card-img" /> : <ModArt entry={{ name: m.name, homepage: '', category: [], kind: m.kind, images: [] }} />}
                 </div>
                 <button type="button" className="mod-row-main" onClick={() => c && onOpen(m.key)} disabled={!c}>
                   <strong>{m.name}</strong>

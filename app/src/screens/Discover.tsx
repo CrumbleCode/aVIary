@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CheckCircle2, Download, RefreshCw } from 'lucide-react'
 import { api, latestVersion, toUiError, tr, type CatalogMod, type Installed } from '../api'
-import { EmptyIcon, Loading, ModArt } from '../components/Visuals'
+import { EmptyIcon, Loading, ModImage } from '../components/Visuals'
 import { ErrorBox } from '../components/ErrorBox'
 import { buildName, keys, modFit, modStatus, popularity, unavailable, useCatalog, useInstalled } from '../hooks/data'
 import { PopularityLine } from '../components/Popularity'
@@ -91,7 +91,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
       {featured && (
         <section className="hero" aria-label={t('discover.featured')}>
           <div className="hero-art">
-            {featured.entry.images[0] ? <img src={featured.entry.images[0]} alt="" /> : <ModArt name={featured.entry.name} />}
+            <ModImage entry={featured.entry} />
           </div>
           <div className="hero-body">
             <span className="eyebrow">{t('discover.featured')}</span>
@@ -197,12 +197,11 @@ function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed
   const { t, i18n } = useTranslation()
   const flow = useFlow()
   const status = modStatus(mod, installed)
-  const image = mod.entry.images[0]
   const off = unavailable(modFit(mod, installed?.build_id))
   return (
     <article className={off ? 'card unavailable' : 'card'}>
       <button type="button" className="card-open" onClick={onOpen} aria-label={mod.entry.name} tabIndex={-1}>
-        {image ? <img src={image} alt="" loading="lazy" className="card-img" /> : <ModArt name={mod.entry.name} className="card-img" />}
+        <ModImage entry={mod.entry} className="card-img" lazy />
       </button>
       <div className="card-body">
         <h3>
