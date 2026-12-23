@@ -72,7 +72,30 @@ pub fn check_builds(b: &BuildsFile) -> Problems {
 }
 
 /// Checks an entry without downloading anything. `known_builds` are the ids from `builds.json`.
+/// `sites.json` in the registry: a project whose only download is a fixed link on its own website
+/// (its repository has no releases). Curators keep this file; CI refuses it in community pull requests.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SiteDownload {
+    /// The entry's id.
+    #[serde(rename = "mod")]
+    pub mod_id: String,
+    /// The download, always the newest build: the same link with other contents after each update.
+    pub url: String,
+    /// How the bot names a new build: `{stamp}` becomes the UTC time it was found, `20261223.1354`.
+    pub version: String,
+}
+
 pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str>) -> Problems {
+    check_entry_sites(m, known_builds, file_stem, &[])
+}
+
+/// [`check_entry`], also accepting the downloads `sites.json` lists for this entry.
+pub fn check_entry_sites(
+    m: &ModEntry,
+    known_builds: &[String],
+    file_stem: Option<&str>,
+    sites: &[SiteDownload],
+) -> Problems {
     let mut p = Problems::new();
     if m.schema != SCHEMA {
         p.push(format!("schema must be {SCHEMA}"));
@@ -161,7 +184,12 @@ pub fn check_entry(m: &ModEntry, known_builds: &[String], file_stem: Option<&str
                 .is_some_and(|sha| sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()));
             let source_zip = home.is_github()
                 && ((url.starts_with(&tag_zip) && url.ends_with(".zip")) || is_commit_zip);
-            if !url.starts_with(&release) && !source_zip {
+            let site = sites
+                .iter()
+                .any(|s| s.mod_id == m.id && s.url.eq_ignore_ascii_case(&v.asset.url));
+            // A version that can no longer be downloaded keeps its old address (a repository that
+            // moved or was taken down): it is never fetched again.
+            if v.available && !url.starts_with(&release) && !source_zip && !site {
                 p.push(format!(
                     "{tag}: asset must be a release download from {}",
                     home.label()
@@ -527,8 +555,8 @@ mod extra_tests {
 
 #[cfg(test)]
 mod host_tests {
-    use super::check_entry;
-    use crate::model::ModEntry;
+    use super::{Problems, SiteDownload, check_entry, check_entry_sites};
+    use crate::model::{ModEntry, SCHEMA};
 
     fn entry(home: &str, url: &str, image: &str) -> ModEntry {
         serde_json::from_value(serde_json::json!({
@@ -542,6 +570,30 @@ mod host_tests {
             }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_site_download_is_accepted_only_for_its_own_entry() {
+        let mut m: ModEntry = serde_json::from_value(serde_json::json!({
+            "schema": SCHEMA, "id": "fast", "name": "Fast", "author": "a",
+            "homepage": "https://git.gtahub.st/fast/fast", "license": "GPL-3.0", "kind": "mod",
+            "category": ["coop"], "summary": {"en": "s"},
+            "versions": [{"version": "p11.1", "asset": {"url": "https://fast.example/dl/mod.zip",
+                "sha256": "0".repeat(64), "size": 1}, "install": [{"from": "a.dll", "to": "{mods}/"}]}]
+        }))
+        .unwrap();
+        let site = |id: &str| SiteDownload {
+            mod_id: id.into(),
+            url: "https://fast.example/dl/mod.zip".into(),
+            version: "p11.{stamp}".into(),
+        };
+        let release = |p: &Problems| p.iter().any(|x| x.contains("release download"));
+        assert!(!release(&check_entry_sites(&m, &[], None, &[site("fast")])));
+        assert!(release(&check_entry_sites(&m, &[], None, &[site("other")])));
+        assert!(release(&check_entry(&m, &[], None)));
+        // An old version that is gone may keep the address it had.
+        m.versions[0].available = false;
+        assert!(!release(&check_entry(&m, &[], None)));
     }
 
     #[test]

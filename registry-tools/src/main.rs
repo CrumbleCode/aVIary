@@ -606,6 +606,12 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
         if only.is_some_and(|o| o != m.id) {
             continue;
         }
+        if let Some(site) = reg.sites.iter().find(|s| s.mod_id == m.id) {
+            if let Err(e) = site_version(&http, &tmp, path, m, site) {
+                println!("{}: {e}", m.id);
+            }
+            continue;
+        }
         let Some(home) = Repo::parse(&m.homepage) else {
             continue;
         };
@@ -819,6 +825,97 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
     Ok(())
 }
 
+/// A download on the project's own website keeps its address and changes its contents. When the
+/// file differs from every listed version, it becomes a new version with the newest version's rules;
+/// the older versions at that address can no longer be fetched as they were.
+fn site_version(
+    http: &dyn Http,
+    tmp: &Path,
+    path: &Path,
+    m: &ModEntry,
+    site: &validate::SiteDownload,
+) -> Res<()> {
+    let file = tmp.join(format!("{}-site", m.id));
+    http.download(
+        &site.url,
+        &[],
+        &file,
+        archive::MAX_ARCHIVE_BYTES,
+        &|_, _| {},
+    )
+    .map_err(|e| format!("the download failed: {e}"))?;
+    let sha = crypto::sha256_file(&file).map_err(err)?;
+    if m.versions.iter().any(|v| v.asset.sha256 == sha) {
+        let _ = fs::remove_file(&file);
+        return Ok(());
+    }
+    let base = m
+        .versions
+        .iter()
+        .filter(|v| v.asset.url.eq_ignore_ascii_case(&site.url))
+        .max_by(|a, b| aviary_core::model::compare_versions(&a.version, &b.version))
+        // The first build at this address copies the newest version, even one that is gone.
+        .or_else(|| {
+            m.versions
+                .iter()
+                .max_by(|a, b| aviary_core::model::compare_versions(&a.version, &b.version))
+        })
+        .cloned()
+        .ok_or("no version to copy the rules from")?;
+    let now = chrono::Utc::now();
+    let mut v = base.clone();
+    v.version = site
+        .version
+        .replace("{stamp}", &now.format("%Y%m%d.%H%M").to_string());
+    v.released = now.format("%Y-%m-%d").to_string();
+    v.asset = Asset {
+        url: site.url.clone(),
+        sha256: sha,
+        size: fs::metadata(&file).map_err(err)?.len(),
+    };
+    v.builds = base
+        .builds
+        .keys()
+        .map(|b| (b.clone(), aviary_core::model::BuildStatus::Untested))
+        .collect();
+    v.reviewed = None;
+    v.available = true;
+    v.changelog = None;
+    let mut entry = m.clone();
+    entry.versions.push(v.clone());
+    let problems = validate::check_asset(&entry, &v.version, &file);
+    let skipped = leftovers(&v, &file).unwrap_or_default();
+    let _ = fs::remove_file(&file);
+    if !problems.is_empty() {
+        return Err(format!(
+            "new build {} needs a curator ({})",
+            v.version,
+            problems.join("; ")
+        ));
+    }
+    for old in entry.versions.iter_mut() {
+        if old.version != v.version && old.asset.url.eq_ignore_ascii_case(&site.url) {
+            old.available = false;
+        }
+    }
+    fs::write(
+        path,
+        serde_json::to_string_pretty(&entry).map_err(err)? + "\n",
+    )
+    .map_err(err)?;
+    println!("{}: added {}", m.id, v.version);
+    let skipped: Vec<String> = skipped.into_iter().filter(|f| !is_side_file(f)).collect();
+    if !skipped.is_empty() {
+        println!(
+            "{} {}: new files are not placed: {}",
+            m.id,
+            v.version,
+            by_folder(&skipped)
+        );
+    }
+    Ok(())
+}
+
 fn sig_path(index: &Path) -> PathBuf {
     let mut s = index.as_os_str().to_owned();
     s.push(".sig");
@@ -829,6 +926,8 @@ fn sig_path(index: &Path) -> PathBuf {
 
 struct Registry {
     builds: BuildsFile,
+    /// `sites.json`: downloads from a project's own website (curators only).
+    sites: Vec<validate::SiteDownload>,
     mods: Vec<(PathBuf, ModEntry)>,
     problems: BTreeMap<String, Vec<String>>,
 }
@@ -843,6 +942,24 @@ fn load_registry(dir: &Path) -> Res<Registry> {
     let bp = validate::check_builds(&builds);
     if !bp.is_empty() {
         problems.insert("builds.json".to_string(), bp);
+    }
+    let sites_path = dir.join("sites.json");
+    let sites: Vec<validate::SiteDownload> = if sites_path.exists() {
+        serde_json::from_slice(&fs::read(&sites_path).map_err(err)?)
+            .map_err(|e| format!("sites.json: {e}"))?
+    } else {
+        vec![]
+    };
+    for s in &sites {
+        if !s.url.starts_with("https://") || !s.version.contains("{stamp}") {
+            problems
+                .entry("sites.json".to_string())
+                .or_insert_with(Vec::new)
+                .push(format!(
+                    "{}: the url must be https and the version must contain {{stamp}}",
+                    s.mod_id
+                ));
+        }
     }
     let mut mods = vec![];
     let mods_dir = dir.join("mods");
@@ -870,8 +987,20 @@ fn load_registry(dir: &Path) -> Res<Registry> {
             }
         }
     }
+    for s in &sites {
+        if !mods
+            .iter()
+            .any(|(_, m): &(PathBuf, ModEntry)| m.id == s.mod_id)
+        {
+            problems
+                .entry("sites.json".to_string())
+                .or_default()
+                .push(format!("{}: no mod with this id", s.mod_id));
+        }
+    }
     Ok(Registry {
         builds,
+        sites,
         mods,
         problems,
     })
@@ -892,7 +1021,12 @@ fn validate_cmd(dir: &Path, download: bool, only: &[PathBuf], community: bool) -
             "mods/{}",
             path.file_name().unwrap_or_default().to_string_lossy()
         );
-        let mut p = validate::check_entry(m, &known, path.file_stem().and_then(|s| s.to_str()));
+        let mut p = validate::check_entry_sites(
+            m,
+            &known,
+            path.file_stem().and_then(|s| s.to_str()),
+            &reg.sites,
+        );
         if !ids.insert(m.id.clone()) {
             p.push(format!("id '{}' is used by two files", m.id));
         }

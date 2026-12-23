@@ -134,6 +134,27 @@
         "path": "{exe}/PLAY.cmd"
       },
       "no_mods_env": "BOGDY_NO_MODS"
+    },
+    {
+      "id": "jaxe",
+      "name": "Jaxe",
+      "exe": [
+        "jaxe.exe"
+      ],
+      "mods_dirs": [
+        "{root}/mods"
+      ],
+      "processes": [
+        "jaxe.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/jaxe Launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "JaxeMaster/Jaxe"
+      }
     }
   ]
 }
