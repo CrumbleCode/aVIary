@@ -18,8 +18,11 @@ pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Downloads past this size are named before they start, with the disk space they take.
 pub const LARGE_DOWNLOAD_BYTES: u64 = 300 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 20_000;
-/// Compression ratio above which an entry is treated as a zip bomb.
+/// Compression ratio above which a large entry is treated as a zip bomb.
 const MAX_RATIO: u64 = 200;
+/// Entries up to this size are never a bomb, whatever their ratio: a bitmap font or a table of zeros
+/// packs a thousand to one. Extraction stops at the size an entry declares, and the totals are capped.
+const RATIO_FROM_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One file in an archive.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -173,7 +176,7 @@ pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
             )));
         }
         let packed = e.compressed_size().max(1);
-        if size > 1024 * 1024 && size / packed > MAX_RATIO {
+        if size > RATIO_FROM_BYTES && size / packed > MAX_RATIO {
             return Err(Error::UnsafeArchive(format!(
                 "'{raw}' unpacks to an unreasonable size"
             )));
@@ -319,6 +322,24 @@ pub(crate) mod tests {
         let dest = t.path().join("out");
         extract(&zp, &dest).unwrap();
         assert_eq!(fs::read(dest.join("mods/K/k.asi")).unwrap(), b"kk");
+    }
+
+    #[test]
+    fn a_small_file_of_zeros_is_no_bomb() {
+        // Vice City FPV's bitmap fonts: 2 MB that pack a thousand to one.
+        let t = tempfile::tempdir().unwrap();
+        let zp = t.path().join("font.zip");
+        let zeros = vec![0u8; 2 * 1024 * 1024];
+        make_zip(&zp, &[("fonts/font_bf_2.bin", &zeros)]);
+        assert_eq!(list(&zp).unwrap().len(), 1);
+        let dest = t.path().join("out");
+        extract(&zp, &dest).unwrap();
+        assert_eq!(
+            fs::metadata(dest.join("fonts/font_bf_2.bin"))
+                .unwrap()
+                .len(),
+            zeros.len() as u64
+        );
     }
 
     #[test]
