@@ -99,11 +99,13 @@ fn fixture() -> Fixture {
                     from: "bin/xinput1_4.dll".into(),
                     to: "{exe}/xinput1_4.dll".into(),
                     program: false,
+                    web: false,
                 },
                 InstallRule {
                     from: "mods/**".into(),
                     to: "{mods}/".into(),
                     program: false,
+                    web: false,
                 },
             ],
             keep_on_update: vec![],

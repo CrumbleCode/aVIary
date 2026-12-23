@@ -423,6 +423,11 @@ pub fn check_community(m: &ModEntry) -> Problems {
                 "{tag}: programs (.exe) are only added by aVIary's curators"
             ));
         }
+        if v.install.iter().any(|r| r.web) {
+            p.push(format!(
+                "{tag}: web page scripts (\"web\": true) are only added by aVIary's curators"
+            ));
+        }
         if !v.provides.is_empty() {
             p.push(format!(
                 "{tag}: provides is only added by aVIary's curators"

@@ -55,6 +55,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
                 from: (*f).into(),
                 to: (*t).into(),
                 program: false,
+                web: false,
             })
             .collect(),
         keep_on_update: keep.iter().map(|s| s.to_string()).collect(),

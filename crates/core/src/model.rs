@@ -316,6 +316,11 @@ pub struct InstallRule {
     /// The rule may place programs (`.exe` only; never scripts). Set by a curator, never guessed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub program: bool,
+    /// The rule may also place `.js` files: the scripts of a web page a mod shows in its own window,
+    /// such as a phone app (`index.html` with its `phone.js`). Never other scripts or programs. Set by
+    /// a curator, never guessed. aVIary before 0.1.11 skips such files.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub web: bool,
 }
 
 /// A program of the mod that aVIary can start with a button, once it is placed.

@@ -94,9 +94,7 @@ pub fn plan(rules: &[InstallRule], entries: &[Entry]) -> Result<Vec<Placement>> 
                 // A folder often carries the author's own helper scripts (an updater, an
                 // installer). A glob never places those, unless a curator marked the rule `program`
                 // (then `.exe` only); naming one directly without that is still an error.
-                if !m.is_match(&e.path)
-                    || (is_executable(&e.path) && !(rule.program && is_program(&e.path)))
-                {
+                if !m.is_match(&e.path) || !allowed(rule, &e.path) {
                     continue;
                 }
                 let lower = e.path.to_lowercase();
@@ -104,7 +102,7 @@ pub fn plan(rules: &[InstallRule], entries: &[Entry]) -> Result<Vec<Placement>> 
                     .strip_prefix(&base)
                     .map(|_| &e.path[base.len()..])
                     .unwrap_or(&e.path);
-                add(&mut out, &e.path, to.join(rest), rule.program)?;
+                add(&mut out, &e.path, to.join(rest), rule)?;
                 matched += 1;
             }
         } else if let Some(e) = entries
@@ -116,7 +114,7 @@ pub fn plan(rules: &[InstallRule], entries: &[Entry]) -> Result<Vec<Placement>> 
             } else {
                 to
             };
-            add(&mut out, &e.path, target, rule.program)?;
+            add(&mut out, &e.path, target, rule)?;
             matched = 1;
         }
         if matched == 0 {
@@ -129,13 +127,22 @@ pub fn plan(rules: &[InstallRule], entries: &[Entry]) -> Result<Vec<Placement>> 
     Ok(out.into_values().collect())
 }
 
+/// Whether `rule` may place `path`: anything but programs and scripts; programs (`.exe`) for a
+/// `program` rule; `.js` web page scripts for a `web` rule.
+fn allowed(rule: &InstallRule, path: &str) -> bool {
+    !is_executable(path)
+        || (rule.program && is_program(path))
+        || (rule.web && path.to_ascii_lowercase().ends_with(".js"))
+}
+
 fn add(
     out: &mut BTreeMap<String, Placement>,
     from: &str,
     to: TokenPath,
-    programs: bool,
+    rule: &InstallRule,
 ) -> Result<()> {
-    if is_executable(from) && !(programs && is_program(from)) {
+    let programs = rule.program;
+    if !allowed(rule, from) {
         return Err(Error::Invalid(if programs {
             format!("'{from}' is a script; aVIary only places programs (.exe), never scripts")
         } else {
@@ -177,6 +184,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             program: false,
+            web: false,
         }
     }
 
@@ -242,6 +250,39 @@ mod tests {
         // a glob that only finds programs places nothing, which is an error
         assert!(plan(&[r("tools/**", "{exe}/")], &[e("tools/a.ps1")]).is_err());
         assert!(plan(&[r("mods/Kerosene/update.bat", "{mods}/")], &entries).is_err());
+    }
+
+    #[test]
+    fn web_rules_place_page_scripts_and_nothing_else() {
+        let entries = [
+            e("scripts/phone/apps/sunshine/index.html"),
+            e("scripts/phone/sdk/phone.js"),
+            e("scripts/phone/sdk/setup.ps1"),
+            e("scripts/phone/host.exe"),
+        ];
+        let plain = plan(&[r("scripts/phone/**", "{exe}/scripts/phone/")], &entries).unwrap();
+        assert_eq!(plain.len(), 1, "without web only the page itself");
+        let mut web = r("scripts/phone/**", "{exe}/scripts/phone/");
+        web.web = true;
+        let tos: Vec<String> = plan(&[web.clone()], &entries)
+            .unwrap()
+            .iter()
+            .map(|p| p.to.to_string())
+            .collect();
+        assert_eq!(
+            tos,
+            [
+                "{exe}/scripts/phone/apps/sunshine/index.html",
+                "{exe}/scripts/phone/sdk/phone.js"
+            ]
+        );
+        // Named directly: a .js is fine, a PowerShell script or a program is not.
+        web.from = "scripts/phone/sdk/phone.js".into();
+        assert!(plan(&[web.clone()], &entries).is_ok());
+        web.from = "scripts/phone/sdk/setup.ps1".into();
+        assert!(plan(&[web.clone()], &entries).is_err());
+        web.from = "scripts/phone/host.exe".into();
+        assert!(plan(&[web], &entries).is_err());
     }
 
     #[test]
