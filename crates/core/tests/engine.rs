@@ -51,6 +51,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
         version: v.into(),
         released: "2026-12-12".into(),
         asset,
+        fallback_assets: vec![],
         builds: BTreeMap::new(),
         install: install
             .iter()
@@ -1269,4 +1270,102 @@ fn extra_python_env_live() {
     assert!(!dir.exists());
     let ini = fs::read_to_string(&ini_path).unwrap_or_default();
     assert!(!ini.contains("engine = local"), "{ini}");
+}
+
+#[test]
+fn a_github_mod_whose_zip_cannot_be_placed_falls_back_to_its_lone_plugin() {
+    // NSFWear's release: a zip that only holds the Linux build, and the Windows plugin on its own.
+    let mut w = World::new("vodka");
+    let z = w.root.join("zips");
+    let linux = zip(
+        &z.join("NSFWear.zip"),
+        &[("NSFWear/libnsfwear.so", b"linux build")],
+    );
+    let dll_path = z.join("nsfwear.dll");
+    fs::write(&dll_path, b"windows plugin").unwrap();
+    let dll = Asset {
+        url: file_url(&dll_path),
+        sha256: sha256_file(&dll_path).unwrap(),
+        size: fs::metadata(&dll_path).unwrap().len(),
+    };
+    let mut v = version("v0.2.0", linux.clone(), &[], &[]);
+    v.fallback_assets = vec![dll];
+    let mut m = entry("nsfwear", ModKind::Mod, &[], &[], vec![v]);
+    m.trust = Trust::Unverified;
+    w.catalog.mods.push(m);
+    let mut only_linux = entry(
+        "linux-only",
+        ModKind::Mod,
+        &[],
+        &[],
+        vec![version("1.0.0", linux, &[], &[])],
+    );
+    only_linux.trust = Trust::Unverified;
+    w.catalog.mods.push(only_linux);
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "nsfwear", None, &noop)
+        .unwrap();
+    let state = w.engine.state(t).unwrap();
+    let placed: Vec<String> = state.mods["nsfwear"]
+        .files
+        .iter()
+        .map(|f| f.path.rel.to_lowercase())
+        .collect();
+    assert_eq!(placed, ["nsfwear.dll"]);
+    // Placed again from the library, without a download of the zip that did not fit.
+    w.engine.uninstall(t, "nsfwear", false).unwrap();
+    w.engine
+        .install(t, &w.catalog, "nsfwear", None, &noop)
+        .unwrap();
+    // A zip with nothing for Windows says so.
+    let err = w
+        .engine
+        .install(t, &w.catalog, "linux-only", None, &noop)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Linux"), "{err}");
+}
+
+#[test]
+fn a_helper_added_from_its_github_link_counts_for_a_list_mod_that_needs_it() {
+    let mut w = World::new("vodka");
+    // The user's own copy of camera, added from its GitHub link: another source, the same repo.
+    let mut own = w.catalog.get("camera").unwrap().clone();
+    own.key = "gh-test-camera/camera".into();
+    own.source_id = "gh-test-camera".into();
+    own.trust = Trust::Unverified;
+    w.catalog.mods.push(own);
+    let addon = zip(
+        &w.root.join("zips").join("addon.zip"),
+        &[("addon.asi", b"addon")],
+    );
+    w.catalog.mods.push(entry(
+        "addon",
+        ModKind::Mod,
+        &[],
+        &["camera"],
+        vec![version("1.0.0", addon, &[("addon.asi", "{mods}/")], &[])],
+    ));
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "gh-test-camera/camera", None, &noop)
+        .unwrap();
+    w.engine
+        .install(t, &w.catalog, "addon", None, &noop)
+        .unwrap();
+    let state = w.engine.state(t).unwrap();
+    assert!(
+        !state.mods.contains_key("camera"),
+        "no second copy of camera"
+    );
+    assert_eq!(state.mods["addon"].requires, ["gh-test-camera/camera"]);
 }

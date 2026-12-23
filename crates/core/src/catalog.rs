@@ -467,10 +467,11 @@ fn other_platform(name: &str) -> bool {
     .any(|tag| name.contains(tag))
 }
 
-/// Picks the release file that fits the build best: a zip whose name mentions the build, else the first
-/// zip, else a lone plugin (`.dll` or `.asi`) for mods released as one file. Linux and source files are
-/// skipped.
-pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Option<&'a GhAsset> {
+/// The release files a Windows build could install, best first: a zip whose name mentions the build,
+/// then the other zips, then lone plugins (`.dll` or `.asi`) for mods released as one file. Linux and
+/// source files are left out. The ones after the first are tried in turn when aVIary cannot work out
+/// where the files of the one before go (a zip that only holds a Linux build, for instance).
+pub fn pick_assets<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Vec<&'a GhAsset> {
     let named = |exts: &[&str]| -> Vec<&'a GhAsset> {
         assets
             .iter()
@@ -480,20 +481,41 @@ pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> O
             })
             .collect()
     };
-    let zips = named(&[".zip"]);
+    let mut zips = named(&[".zip"]);
     if let Some(b) = preferred_build {
         let b = b.to_lowercase();
         let alias = match b.as_str() {
             "larpcity" | "larp-more-better" => "larp",
             other => other,
         };
-        if let Some(a) = zips.iter().find(|a| a.name.to_lowercase().contains(alias)) {
-            return Some(a);
+        if let Some(i) = zips
+            .iter()
+            .position(|a| a.name.to_lowercase().contains(alias))
+        {
+            let a = zips.remove(i);
+            zips.insert(0, a);
         }
     }
-    zips.into_iter()
-        .next()
-        .or_else(|| named(&[".dll", ".asi"]).into_iter().next())
+    zips.extend(named(&[".dll", ".asi"]));
+    zips
+}
+
+/// The release file that fits the build best (the first of [`pick_assets`]).
+pub fn pick_asset<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> Option<&'a GhAsset> {
+    pick_assets(assets, preferred_build).into_iter().next()
+}
+
+fn gh_asset(a: &GhAsset) -> Asset {
+    Asset {
+        url: a.browser_download_url.clone(),
+        sha256: a
+            .digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .unwrap_or("")
+            .to_string(),
+        size: a.size,
+    }
 }
 
 /// Turns a GitHub repo's releases into a catalog entry. Install rules stay empty: they are guessed from
@@ -528,15 +550,10 @@ pub fn github_entry(
     let mut downloads = 0;
     for rel in releases.iter().filter(|r| !r.draft) {
         downloads += rel.assets.iter().map(|a| a.download_count).sum::<u64>();
-        let Some(a) = pick_asset(&rel.assets, preferred_build) else {
+        let picked = pick_assets(&rel.assets, preferred_build);
+        let Some((first, rest)) = picked.split_first() else {
             continue;
         };
-        let sha = a
-            .digest
-            .as_deref()
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .unwrap_or("")
-            .to_string();
         let mut changelog = Text::new();
         if let Some(b) = rel.body.as_ref().filter(|b| !b.trim().is_empty()) {
             changelog.insert("en".into(), b.chars().take(4000).collect());
@@ -550,11 +567,8 @@ pub fn github_entry(
                 .chars()
                 .take(10)
                 .collect(),
-            asset: Asset {
-                url: a.browser_download_url.clone(),
-                sha256: sha,
-                size: a.size,
-            },
+            asset: gh_asset(first),
+            fallback_assets: rest.iter().map(|a| gh_asset(a)).collect(),
             builds: Default::default(),
             install: vec![],
             keep_on_update: vec![],
@@ -794,5 +808,16 @@ mod tests {
         let assets = vec![a("Mod-linux.zip"), a("Mod.zip"), a("mod.dll")];
         assert_eq!(pick_asset(&assets, None).unwrap().name, "Mod.zip");
         assert!(pick_asset(&[a("SHA256SUMS.txt")], None).is_none());
+        // A zip named like the mod that only holds a Linux build: the lone plugin comes next (NSFWear).
+        let assets = vec![
+            a("nsfwear-0.2.0-source.tar.gz"),
+            a("nsfwear.dll"),
+            a("NSFWear.zip"),
+        ];
+        let names: Vec<_> = pick_assets(&assets, None)
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["NSFWear.zip", "nsfwear.dll"]);
     }
 }

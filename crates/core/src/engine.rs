@@ -644,7 +644,12 @@ impl Engine {
                     ))
                 })?;
             let need_min = req.min.as_deref();
-            let installed = state.mods.get(&dep.key);
+            // The helper may already be in as a copy of the same project from another list, or added
+            // from its GitHub link: that copy counts, instead of a second one that claims its files.
+            let installed = state
+                .mods
+                .get(&dep.key)
+                .or_else(|| same_project(catalog, state, dep));
             let ok_version = |ver: &str| {
                 need_min.is_none_or(|min| compare_versions(ver, min) != std::cmp::Ordering::Less)
             };
@@ -665,14 +670,26 @@ impl Engine {
                 Some(m) if ok_version(&m.version) => {
                     if !m.enabled {
                         plan.steps.push(PlannedMod {
-                            key: dep.key.clone(),
-                            name: dep.entry.name.clone(),
+                            key: m.key.clone(),
+                            name: m.name.clone(),
                             version: m.version.clone(),
                             action: Action::Enable,
                             dependency: true,
                             trust: dep.trust,
                             kind: dep.entry.kind,
                         });
+                    }
+                }
+                Some(m) if m.key != dep.key => {
+                    if plan.blocked.is_none() {
+                        plan.blocked = Some(format!(
+                            "{} needs {} {} or newer; the copy from {} is {}: update or remove it first",
+                            cm.entry.name,
+                            dep.entry.name,
+                            need_min.unwrap_or_default(),
+                            m.source,
+                            m.version
+                        ));
                     }
                 }
                 _ => self.plan_one(
@@ -699,6 +716,58 @@ impl Engine {
     }
 
     // ----- applying -------------------------------------------------------------------------------
+
+    /// Gets a version into the library. A version without rules (a mod added from a GitHub link) whose
+    /// file aVIary cannot place tries the release's other files in turn, as a zip that only holds a
+    /// Linux build next to a lone `.dll`; `v.asset` becomes the file used.
+    fn fetch_placeable(
+        &self,
+        key: &str,
+        version: &str,
+        v: &mut ModVersion,
+        progress: Progress,
+    ) -> Result<Item> {
+        let guessed = v.install.is_empty() && v.installer.is_none();
+        let alts = std::mem::take(&mut v.fallback_assets);
+        if !guessed || alts.is_empty() {
+            return library::ensure(
+                self.http.as_ref(),
+                &self.dirs,
+                key,
+                version,
+                &v.asset,
+                progress,
+            );
+        }
+        // One of the other files was used before: its copy is still in the library.
+        if let Some(i) = library::get(&self.dirs, key, version)
+            && let Some(a) = alts
+                .iter()
+                .find(|a| !a.sha256.is_empty() && a.sha256 == i.meta.asset_sha256)
+            && !guess(&i.meta.entries).uncertain
+        {
+            v.asset = a.clone();
+            return Ok(i);
+        }
+        let mut item = library::ensure(
+            self.http.as_ref(),
+            &self.dirs,
+            key,
+            version,
+            &v.asset,
+            progress,
+        )?;
+        for alt in alts {
+            if !guess(&item.meta.entries).uncertain {
+                break;
+            }
+            // The copy in the library is the file that did not fit: make room for the next one.
+            crate::archive::remove_tree(&library::version_dir(&self.dirs, key, version))?;
+            item = library::ensure(self.http.as_ref(), &self.dirs, key, version, &alt, progress)?;
+            v.asset = alt;
+        }
+        Ok(item)
+    }
 
     /// Carries out a plan: switches off `disable_first` (the user's answer to a conflict), then installs,
     /// updates or switches on each step, all in one transaction.
@@ -728,19 +797,12 @@ impl Engine {
             let cm = catalog
                 .get(&s.key)
                 .ok_or_else(|| Error::NotFound(s.key.clone()))?;
-            let v = cm
+            let mut v = cm
                 .entry
                 .version(&s.version)
                 .ok_or_else(|| Error::NotFound(format!("{} {}", s.key, s.version)))?
                 .clone();
-            let item = library::ensure(
-                self.http.as_ref(),
-                &self.dirs,
-                &s.key,
-                &s.version,
-                &v.asset,
-                progress,
-            )?;
+            let item = self.fetch_placeable(&s.key, &s.version, &mut v, progress)?;
             items.insert(s.key.clone(), (item, v));
         }
 
@@ -818,6 +880,22 @@ impl Engine {
                         &mut report,
                     )?;
                     provide_files(&mut m, catalog);
+                    // A helper that is in as a copy of the same project: the mod needs that copy.
+                    let swaps: Vec<(usize, String)> = m
+                        .requires
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| {
+                            !state.mods.contains_key(*r) && state.provider(r).is_none()
+                        })
+                        .filter_map(|(i, r)| {
+                            let dep = catalog.get(r)?;
+                            same_project(catalog, &state, dep).map(|o| (i, o.key.clone()))
+                        })
+                        .collect();
+                    for (i, k) in swaps {
+                        m.requires[i] = k;
+                    }
                     // Parts set up for the old version stay (in aVIary's data folder), and so does why
                     // it is off (VISE's own ViceHook runs instead): it comes back on when VISE goes.
                     if let Some(o) = &old {
@@ -2115,10 +2193,19 @@ fn deploy(
     let (rules_used, mut claims): (Vec<_>, Vec<TokenPath>) = if v.install.is_empty() {
         let g = guess(&item.meta.entries);
         if g.uncertain {
-            return Err(Error::Invalid(format!(
-                "could not work out where the files of {} go",
-                cm.entry.name
-            )));
+            let only_linux = item.meta.entries.iter().any(|e| e.path.ends_with(".so"))
+                && !item.meta.entries.iter().any(|e| {
+                    let p = e.path.to_lowercase();
+                    p.ends_with(".dll") || p.ends_with(".asi")
+                });
+            return Err(Error::Invalid(if only_linux {
+                format!(
+                    "the download of {} only holds a Linux build (.so files)",
+                    cm.entry.name
+                )
+            } else {
+                format!("could not work out where the files of {} go", cm.entry.name)
+            }));
         }
         (
             g.rules,
@@ -2408,6 +2495,36 @@ fn version_spec(v: &ModVersion) -> String {
     let bytes =
         serde_json::to_vec(&(&v.install, &v.keep_on_update, &v.provides)).unwrap_or_default();
     crate::crypto::sha256_bytes(&bytes)
+}
+
+/// A project's home page reduced to what tells two links apart: `github.com/owner/repo`.
+fn project_of(homepage: &str) -> Option<String> {
+    let h = homepage.trim().to_lowercase();
+    let h = h
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_start_matches("www.")
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let mut parts = h.split('/');
+    let (host, owner, repo) = (parts.next()?, parts.next()?, parts.next()?);
+    (!owner.is_empty() && !repo.is_empty()).then(|| format!("{host}/{owner}/{repo}"))
+}
+
+/// An installed mod, under another key, of the same project as `dep`.
+fn same_project<'a>(
+    catalog: &Catalog,
+    state: &'a InstallState,
+    dep: &CatalogMod,
+) -> Option<&'a InstalledMod> {
+    let want = project_of(&dep.entry.homepage)?;
+    state.mods.values().find(|m| {
+        m.key != dep.key
+            && catalog
+                .get(&m.key)
+                .and_then(|c| project_of(&c.entry.homepage))
+                .is_some_and(|p| p == want)
+    })
 }
 
 /// The key of helper `id` as `requires` holds it for a mod from `source`.

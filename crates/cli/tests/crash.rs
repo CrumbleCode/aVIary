@@ -92,6 +92,7 @@ fn fixture() -> Fixture {
                 sha256: crypto::sha256_file(&zp).unwrap(),
                 size: fs::metadata(&zp).unwrap().len(),
             },
+            fallback_assets: vec![],
             builds: BTreeMap::new(),
             install: vec![
                 InstallRule {
