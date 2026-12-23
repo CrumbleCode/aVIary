@@ -88,6 +88,7 @@ fn entry(dir: &Path, m: &M) -> ModEntry {
                         from: f.to_string(),
                         to: t.to_string(),
                         program: false,
+                        web: false,
                     })
                     .collect(),
                 keep_on_update: vec![],

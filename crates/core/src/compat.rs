@@ -139,7 +139,7 @@ mod tests {
         }))
         .map(|mut v| {
             v.builds = builds.iter().map(|(k, s)| (k.to_string(), *s)).collect::<BTreeMap<_, _>>();
-            v.install = vec![InstallRule { from: "a.asi".into(), to: to.into(), program: false }];
+            v.install = vec![InstallRule { from: "a.asi".into(), to: to.into(), program: false, web: false }];
             v
         })
         .unwrap()

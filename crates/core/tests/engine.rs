@@ -59,6 +59,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
                 from: (*f).into(),
                 to: (*t).into(),
                 program: false,
+                web: false,
             })
             .collect(),
         keep_on_update: keep.iter().map(|s| s.to_string()).collect(),
@@ -765,11 +766,13 @@ fn programs_ini_single_files_and_installers() {
             from: "coop/*.dll".into(),
             to: "{mods}/".into(),
             program: false,
+            web: false,
         },
         InstallRule {
             from: "coop/coop-launcher.exe".into(),
             to: "{mods}/".into(),
             program: true,
+            web: false,
         },
     ];
     coop_v.launch = vec![Launch {
