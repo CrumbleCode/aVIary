@@ -27,6 +27,85 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
+/// What a file looked like when it was hashed: its size and last change, in nanoseconds.
+type Seen = (u64, u128, String);
+
+fn seen_hashes() -> &'static std::sync::Mutex<std::collections::HashMap<String, Seen>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Seen>>> =
+        std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+fn stamp(path: &Path) -> Option<(u64, u128)> {
+    let m = std::fs::metadata(path).ok()?;
+    let t = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((m.len(), t.as_nanos()))
+}
+
+/// [`sha256_file`] for checks that run often (the health check of every installed file): a file
+/// whose size and last change are what they were when it was last hashed in this run, or in an
+/// earlier run kept with [`load_hash_memory`], is not read again. Switching between builds with
+/// gigabytes of mods then takes no time after the first look.
+pub fn sha256_file_seen(path: &Path) -> Result<String> {
+    let key = path.to_string_lossy().to_lowercase();
+    let now = stamp(path);
+    if let Some((len, at)) = now
+        && let Some((l, a, sha)) = seen_hashes().lock().ok().and_then(|m| m.get(&key).cloned())
+        && l == len
+        && a == at
+    {
+        return Ok(sha);
+    }
+    let sha = sha256_file(path)?;
+    if let Some((len, at)) = now
+        && let Ok(mut m) = seen_hashes().lock()
+    {
+        m.insert(key, (len, at, sha.clone()));
+    }
+    Ok(sha)
+}
+
+/// Reads the hashes an earlier run kept (`file`), so the first health check after starting is quick
+/// too. A missing or damaged file is the same as an empty one.
+pub fn load_hash_memory(file: &Path) {
+    let Ok(bytes) = std::fs::read(file) else {
+        return;
+    };
+    let Ok(kept) = serde_json::from_slice::<std::collections::HashMap<String, Seen>>(&bytes) else {
+        return;
+    };
+    if let Ok(mut m) = seen_hashes().lock() {
+        for (k, v) in kept {
+            m.entry(k).or_insert(v);
+        }
+    }
+}
+
+/// Keeps the hashes of this run for the next one; files that are gone are left out.
+pub fn save_hash_memory(file: &Path) {
+    let kept: std::collections::HashMap<String, Seen> = match seen_hashes().lock() {
+        Ok(m) => m
+            .iter()
+            .filter(|(k, _)| Path::new(k.as_str()).is_file())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        Err(_) => return,
+    };
+    if let Ok(bytes) = serde_json::to_vec(&kept) {
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = file.with_extension("tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, file);
+        }
+    }
+}
+
 pub fn sha256_bytes(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }

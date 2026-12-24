@@ -68,7 +68,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   const im = installed.data?.state.mods[mod.key]
   const build = buildName(catalog.data, installed.data?.build_id)
   const fit = modFit(mod, installed.data?.build_id)
-  const blocked = fit.fit === 'broken' ? t('mod.notForBuild', { build }) : fit.fit === 'impossible' ? t('fit.impossibleHelp', { build }) : null
+  const blocked = fit.fit === 'impossible' ? t('fit.impossibleHelp', { build }) : null
   const needs = e.requires.map((r) => catalog.data?.mods.find((m) => m.entry.id === r.id)?.entry.name ?? r.id)
   const checked = mod.trust === 'checked' && v?.reviewed
   // Screenshots whose link is dead (a repo taken down or moved) are left out.
@@ -88,8 +88,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
         </p>
         <TrustBadges mod={mod} buildId={installed.data?.build_id} build={build} />
         {fit.fit === 'likely' && <p className="fit-note">{t('fit.likelyHelp', { via: fit.via, build })}</p>}
-        {fit.fit === 'made_for' && <p className="fit-note">{t('fit.madeForHelp', { builds: fit.builds.join(', '), build })}</p>}
-        {fit.fit === 'untested' && <p className="fit-note">{t('fit.untestedHelp', { build })}</p>}
+        {fit.fit === 'broken' && <p className="fit-note">{t('fit.brokenHelp', { build })}</p>}
         {v?.installer && !im && <p className="fit-note">{t('mod.installerNote')}</p>}
         {(v?.launch?.length ?? 0) > 0 && !im && (
           <p className="fit-note">{t('mod.programNote', { programs: v!.launch!.map((l) => tr(l.label, lang)).join(', ') })}</p>

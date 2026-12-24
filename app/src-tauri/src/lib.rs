@@ -102,6 +102,8 @@ struct Boot {
     americas_found: bool,
     americas_choice: Option<ImportChoice>,
     americas_launcher_exe: bool,
+    /// Whether the player added mod sources of their own (they pick downloads by build).
+    sources_enabled: bool,
 }
 
 fn boot_info(s: &Session) -> Boot {
@@ -116,6 +118,7 @@ fn boot_info(s: &Session) -> Boot {
         americas_found: aviary_core::americas::detect().is_some_and(|i| !i.candidates.is_empty()),
         americas_choice: s.config.americas_import,
         americas_launcher_exe: aviary_core::americas::launcher_exe().is_some(),
+        sources_enabled: s.config.sources.iter().any(|x| x.enabled),
     }
 }
 
@@ -186,7 +189,7 @@ async fn scan(handle: AppHandle, app: AppState<'_>) -> Res<Vec<Detected>> {
         let builds = lock(&app.session).builds_offline();
         let last = Mutex::new(std::time::Instant::now());
         let found = detect::scan(
-            &detect::default_scan_roots(),
+            &detect::default_scan_roots(&builds),
             &builds,
             4,
             Duration::from_secs(10),
@@ -267,7 +270,12 @@ async fn set_active(app: AppState<'_>, id: String) -> Res<Boot> {
             s.config.active = Some(id);
             s.save()?;
         }
-        *lock(&app.catalog) = None;
+        // The catalog already holds the fit of every mod on every build. Only the extra sources
+        // the player added pick their download by build: load again for those, and only then
+        // (reloading means fetching the whole mod list, which made switching builds slow).
+        if s.config.sources.iter().any(|x| x.enabled) {
+            *lock(&app.catalog) = None;
+        }
         Ok(boot_info(&s))
     })
     .await

@@ -210,7 +210,7 @@
     "largeNoSpace": "{{mod}} is een download van {{size}} en neemt ongeveer {{need}} in op je schijf, maar er is maar {{free}} vrij. Maak ruimte vrij en probeer het opnieuw.",
     "largeWithNeeded": "{{mod}} met de mods die hij nodig heeft",
     "foreignText": "Er staat een bestand van een zelf geplaatste mod in de weg. We zetten het opzij en zetten het terug als je deze mod verwijdert.",
-    "untestedText": "{{mod}} is nog niet getest met jouw spel. Waarschijnlijk werkt hij, maar zeker weten doen we het niet.",
+    "brokenText": "{{mod}} werkt mogelijk niet met {{build}}: de maker of spelers melden er problemen mee. Je kunt hem toch proberen.",
     "installing": "{{mod}} wordt geïnstalleerd…",
     "downloading": "Downloaden… {{percent}}%",
     "unpacking": "Bestanden controleren en uitpakken…",
@@ -231,7 +231,6 @@
     "updated": "{{mod}} is bijgewerkt",
     "gameOpenTitle": "Sluit eerst je spel",
     "likelyText": "{{mod}} werkt met {{via}}. Jouw spel is uit dezelfde familie, dus het zou ook moeten werken.",
-    "madeForText": "{{mod}} is gemaakt voor {{builds}}. Misschien werkt hij met jouw spel, maar niemand heeft het al geprobeerd.",
     "runInstaller": "De installer van {{mod}} is open. Rond hem af in zijn eigen venster.",
     "runUninstaller": "De installer van {{mod}} is open om hem te verwijderen. Rond het af in dat venster.",
     "removeOwnInstaller": "{{mod}} heeft een eigen installer. aVIary opent die nu om de mod te verwijderen.",
@@ -289,13 +288,10 @@
     "works": "Werkt met {{build}}",
     "likely": "Zou moeten werken · getest op {{via}}",
     "likelyHelp": "Getest op {{via}}. {{build}} is uit dezelfde familie, dus het zou daar ook moeten werken.",
-    "untested": "Nog niet getest met {{build}}",
-    "madeFor": "Gemaakt voor {{builds}}",
-    "broken": "Werkt niet met {{build}}",
+    "broken": "Werkt mogelijk niet met {{build}}",
     "impossible": "Kan niet met {{build}}",
     "impossibleHelp": "Deze mod (of een hulpprogramma dat hij nodig heeft) moet naast het spelprogramma staan. {{build}} houdt dat programma in de spelmap, en daar verandert aVIary nooit iets.",
-    "untestedHelp": "Niemand heeft deze mod al bevestigd op {{build}} of een build uit dezelfde familie.",
-    "madeForHelp": "Gemaakt en getest voor {{builds}}, die mods anders laden dan {{build}}. Misschien werkt hij toch."
+    "brokenHelp": "De README, de issues of spelers melden dat hij niet werkt met {{build}}. Je kunt hem toch installeren en proberen."
   },
   "pop": {
     "title": "Populariteit",

@@ -104,6 +104,20 @@ pub struct TokenPath {
 pub enum RootToken {
     Exe,
     Mods,
+    /// The build's own folder (the exe folder, or the one above a `bin`). Only for the folders a
+    /// copy of a helper loads from (BBC Mods' `{root}/mods/BBCVIHook/`); install rules never use it.
+    Root,
+}
+
+impl RootToken {
+    /// The folder name kept copies of files under this root go in (`exe/`, `mods/`, `root/`).
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            RootToken::Exe => "exe/",
+            RootToken::Mods => "mods/",
+            RootToken::Root => "root/",
+        }
+    }
 }
 
 impl TokenPath {
@@ -115,6 +129,8 @@ impl TokenPath {
             (RootToken::Exe, r)
         } else if let Some(r) = s.strip_prefix("{mods}") {
             (RootToken::Mods, r)
+        } else if let Some(r) = s.strip_prefix("{root}") {
+            (RootToken::Root, r)
         } else {
             return Err(Error::Invalid(format!(
                 "'{s}' must start with {{exe}} or {{mods}}"
@@ -158,6 +174,7 @@ impl TokenPath {
         let base = match self.root {
             RootToken::Exe => &roots.exe,
             RootToken::Mods => &roots.mods,
+            RootToken::Root => &roots.root,
         };
         let mut p = base.clone();
         for seg in self.rel.split('/').filter(|s| !s.is_empty()) {
@@ -180,6 +197,7 @@ impl std::fmt::Display for TokenPath {
         let t = match self.root {
             RootToken::Exe => "{exe}",
             RootToken::Mods => "{mods}",
+            RootToken::Root => "{root}",
         };
         if self.rel.is_empty() {
             write!(f, "{t}")

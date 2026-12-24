@@ -44,6 +44,10 @@ pub struct BuildDef {
     /// Environment variable that turns the build's mod loader off, informational.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_mods_env: Option<String>,
+    /// Folders the build's own launcher installs it in, outside the places aVIary looks anyway
+    /// (`{localappdata}/VIctorySuspect/versions`): the scan for games looks there too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -306,6 +310,20 @@ pub struct Provide {
     pub version: String,
     /// The folder this copy loads the helper's plugins from, e.g. `{exe}/plugins/`.
     pub plugins: String,
+    /// Folders that move instead, for a copy that loads the helper's mods from somewhere else
+    /// altogether. BBC Mods' BBCVIHook runs VISE mods: their `{exe}/plugins/` and `{exe}/scripts/`
+    /// go to `{mods}/BBCVIHook/plugins/` and `{mods}/BBCVIHook/scripts/`. Empty: the mod's files in
+    /// `{mods}` move to `plugins`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
+}
+
+/// One folder of a mod that moves onto a copy of a helper (`from`) and where it goes (`to`). Both
+/// are token folders ending in `/`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
 }
 
 /// Where files from the zip go. `from` is a path or glob inside the zip, `to` starts with `{exe}` or `{mods}`.

@@ -210,7 +210,7 @@
     "largeNoSpace": "{{mod}} is a {{size}} download and takes about {{need}} on your disk, but only {{free}} is free. Make room, then try again.",
     "largeWithNeeded": "{{mod}} with the mods it needs",
     "foreignText": "A file from a manually placed mod is in the way. We'll set it aside and put it back when you remove this mod.",
-    "untestedText": "{{mod}} has not been tested with your game yet. It will probably work, but we're not sure.",
+    "brokenText": "{{mod}} may not work with {{build}}: its author or players report problems with it there. You can still try it.",
     "installing": "Installing {{mod}}…",
     "downloading": "Downloading… {{percent}}%",
     "unpacking": "Checking and unpacking the files…",
@@ -231,7 +231,6 @@
     "updated": "{{mod}} is up to date",
     "gameOpenTitle": "Close your game first",
     "likelyText": "{{mod}} works with {{via}}. Your game is from the same family, so it should work too.",
-    "madeForText": "{{mod}} was made for {{builds}}. It may work with your game, but nobody has tried yet.",
     "runInstaller": "The installer of {{mod}} is open. Finish it in its own window.",
     "runUninstaller": "The installer of {{mod}} is open to remove it. Finish in that window.",
     "removeOwnInstaller": "{{mod}} has its own installer. aVIary opens it now to remove the mod.",
@@ -289,13 +288,10 @@
     "works": "Works with {{build}}",
     "likely": "Should work · tested on {{via}}",
     "likelyHelp": "Tested on {{via}}. {{build}} is from the same family, so it should work there too.",
-    "untested": "Not yet tested with {{build}}",
-    "madeFor": "Made for {{builds}}",
-    "broken": "Does not work with {{build}}",
+    "broken": "May not work with {{build}}",
     "impossible": "Not possible with {{build}}",
     "impossibleHelp": "This mod (or a helper it needs) has to sit next to the game program. {{build}} keeps that program inside the game folder, which aVIary never changes.",
-    "untestedHelp": "Nobody has confirmed this mod on {{build}} or a build from its family yet.",
-    "madeForHelp": "Made and tested for {{builds}}, which load mods differently than {{build}}. It may still work."
+    "brokenHelp": "Its README, its issues or players report that it does not work with {{build}}. You can still install it and try."
   },
   "pop": {
     "title": "Popularity",

@@ -14,11 +14,16 @@
         "{localappdata}/larp/mods"
       ],
       "processes": [
-        "larp.exe"
+        "larp.exe",
+        "larp-znver5.exe"
       ],
       "detect": {
         "files_near_exe": [],
         "repo": "larpcity/larp"
+      },
+      "play": {
+        "kind": "file",
+        "path": "{root}/larp-launcher.exe"
       },
       "no_mods_env": "LARP_NO_MODS"
     },
@@ -133,7 +138,34 @@
         "kind": "file",
         "path": "{exe}/PLAY.cmd"
       },
-      "no_mods_env": "BOGDY_NO_MODS"
+      "no_mods_env": "BOGDY_NO_MODS",
+      "search": [
+        "{localappdata}/VIctoryBogdy/launcher/versions"
+      ]
+    },
+    {
+      "id": "victory-suspect",
+      "name": "VIctory Suspect",
+      "family": "victory",
+      "exe": [
+        "victory-suspect.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{root}/mods",
+        "{localappdata}/VIctorySuspect/mods"
+      ],
+      "processes": [
+        "victory-suspect.exe"
+      ],
+      "detect": {
+        "files_near_exe": [],
+        "repo": "DKSus17/Suspect"
+      },
+      "no_mods_env": "SUSPECT_NO_MODS",
+      "search": [
+        "{localappdata}/VIctorySuspect/versions"
+      ]
     },
     {
       "id": "jaxe",
@@ -155,6 +187,391 @@
         "files_near_exe": [],
         "repo": "JaxeMaster/Jaxe"
       }
+    },
+    {
+      "id": "tequila",
+      "name": "TEQUILA",
+      "family": "larp",
+      "exe": [
+        "tequila.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{root}/mods",
+        "{localappdata}/tequila/mods"
+      ],
+      "processes": [
+        "tequila.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/../launch.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "neon-agi/tequila"
+      },
+      "no_mods_env": "TEQUILA_NO_MODS"
+    },
+    {
+      "id": "yotikz",
+      "name": "Yotikz",
+      "family": "larp",
+      "exe": [
+        "yotikz.exe"
+      ],
+      "mods_dirs": [
+        "{root}/mods",
+        "{exe}/mods"
+      ],
+      "processes": [
+        "yotikz.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/Yotikz.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "../Yotikz.exe"
+        ],
+        "repo": "Kosko4578/yotikz"
+      },
+      "no_mods_env": "YOTIKZ_NO_MODS"
+    },
+    {
+      "id": "kelvaroq",
+      "name": "Kelvaroq",
+      "exe": [
+        "kelvaroq-engine.exe"
+      ],
+      "mods_dirs": [
+        "{localappdata}/Kelvaroq/mods"
+      ],
+      "processes": [
+        "kelvaroq-engine.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/../Kelvaroq.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "fablinoo/kelvaroq"
+      }
+    },
+    {
+      "id": "revive",
+      "name": "ReVIve (VictoryX)",
+      "family": "victory",
+      "exe": [
+        "revive-runtime.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/VictoryX/mods"
+      ],
+      "processes": [
+        "revive-runtime.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/revive.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "VictoryX-dev/Revive"
+      },
+      "no_mods_env": "VICTORYX_NO_MODS"
+    },
+    {
+      "id": "palmline",
+      "name": "Palmline",
+      "exe": [
+        "palmline.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/palmline/mods"
+      ],
+      "processes": [
+        "palmline.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/Palmline-Launcher/Palmline-Launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "DismalWraps/Palmline"
+      },
+      "no_mods_env": "PALMLINE_NO_MODS"
+    },
+    {
+      "id": "limberdev",
+      "name": "LimberDev",
+      "family": "larp",
+      "exe": [
+        "LimberDev.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "LimberDev.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/LimberDevLauncher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "rxmanocontact-del/LimberDev-main"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "hyperport",
+      "name": "Hyperport",
+      "family": "larp",
+      "exe": [
+        "Hyperport.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "Hyperport.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/HyperportLauncher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "mr-zetra/hyperport"
+      },
+      "no_mods_env": "HYPERPORT_NO_MODS"
+    },
+    {
+      "id": "vcrr",
+      "name": "VCRR",
+      "family": "larp",
+      "exe": [
+        "vcrr.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{root}/mods",
+        "{localappdata}/vcrr/mods"
+      ],
+      "processes": [
+        "vcrr.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/vcrr-launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "sh4rron/vcrr"
+      },
+      "no_mods_env": "VCRR_NO_MODS"
+    },
+    {
+      "id": "flint-vi",
+      "name": "Flint-VI",
+      "family": "larp",
+      "exe": [
+        "flint-vi.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "flint-vi.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/Flint-Launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "VexFlint/Flint-VI"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "vivid",
+      "name": "VIvid",
+      "family": "larp",
+      "exe": [
+        "VIvid.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{root}/mods",
+        "{localappdata}/larp/mods"
+      ],
+      "processes": [
+        "VIvid.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/VIvid-launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "Awakelol/VIvid-8GB"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "vdl-fsr",
+      "name": "VDL-FSR",
+      "family": "larp",
+      "exe": [
+        "vdl-fsr.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "vdl-fsr.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/vdl-fsr-launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "HJY-hajiyang/VDL-FSR"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "miamivice",
+      "name": "MiamiVice",
+      "exe": [
+        "MiamiViceRuntime.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/miamivice/mods"
+      ],
+      "processes": [
+        "MiamiViceRuntime.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/MiamiVice.exe"
+      },
+      "detect": {
+        "files_near_exe": [],
+        "repo": "arshiatxd/miamiVice"
+      },
+      "no_mods_env": "MIVC_NO_MODS"
+    },
+    {
+      "id": "ctavi",
+      "name": "ctavi",
+      "exe": [
+        "ctavi.exe"
+      ],
+      "mods_dirs": [
+        "{localappdata}/ctavi/mods"
+      ],
+      "processes": [
+        "ctavi.exe"
+      ],
+      "detect": {
+        "files_near_exe": [],
+        "repo": "hacktymusprime/ctavi"
+      }
+    },
+    {
+      "id": "vigilante",
+      "name": "VIgilante",
+      "family": "larp",
+      "exe": [
+        "vigilante.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/VIgilante/mods"
+      ],
+      "processes": [
+        "vigilante.exe"
+      ],
+      "detect": {
+        "files_near_exe": [],
+        "repo": "vi-gilante/vigilante"
+      },
+      "no_mods_env": "VIGILANTE_NO_MODS"
+    },
+    {
+      "id": "omega",
+      "name": "Omega",
+      "family": "larp",
+      "exe": [
+        "omega.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "omega.exe"
+      ],
+      "detect": {
+        "files_near_exe": [],
+        "repo": "NitricAcidDev/Omega-VI"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "delphinium",
+      "name": "delphinium",
+      "exe": [
+        "delphinium.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/delphinium/mods"
+      ],
+      "processes": [
+        "delphinium.exe"
+      ],
+      "detect": {
+        "files_near_exe": [],
+        "repo": "ranunculoideae/delphinium"
+      }
+    },
+    {
+      "id": "bandaid",
+      "name": "Bandaid",
+      "family": "larp",
+      "exe": [
+        "larp.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{root}/mods",
+        "{localappdata}/larp/mods"
+      ],
+      "processes": [
+        "larp.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/Bandaid.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "../Bandaid.exe"
+        ],
+        "repo": "dasidk/bandaid"
+      },
+      "no_mods_env": "LARP_NO_MODS"
     }
   ]
 }

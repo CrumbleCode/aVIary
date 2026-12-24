@@ -110,6 +110,7 @@ export interface Boot {
   americas_found: boolean
   americas_choice: 'imported' | 'declined' | null
   americas_launcher_exe: boolean
+  sources_enabled: boolean
 }
 
 export interface Detected {
@@ -223,9 +224,8 @@ export interface PlannedMod {
 }
 
 export type PlanWarning =
-  | { kind: 'untested'; key: string; name: string }
+  | { kind: 'broken'; key: string; name: string; build: string }
   | { kind: 'likely'; key: string; name: string; via: string }
-  | { kind: 'made_for'; key: string; name: string; builds: string[] }
   | { kind: 'unverified'; key: string; name: string; source: string }
   | { kind: 'hotkey'; key: string; name: string; other: string; hotkey: string }
   | { kind: 'foreign_file'; path: string }

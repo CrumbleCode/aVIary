@@ -105,7 +105,9 @@ function Shell() {
     void api.setActive(id).then((b) => {
       qc.setQueryData(keys.boot, b)
       void qc.invalidateQueries({ queryKey: keys.installed })
-      void qc.invalidateQueries({ queryKey: keys.catalog })
+      // The catalog has every mod's fit for every build: switching needs no new download of the
+      // mod list (the backend drops its copy itself when the player's extra sources need it).
+      if (b.sources_enabled) void qc.invalidateQueries({ queryKey: keys.catalog })
     })
 
   const search = (

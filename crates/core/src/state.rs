@@ -93,6 +93,33 @@ pub struct ProvideRecord {
     /// someone else, such as the one VIctory Bogdy ships, goes off while this mod is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<TokenPath>,
+    /// Folders that move onto this copy instead of `{mods}` (see `Provide::moves`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<MoveRecord>,
+}
+
+/// A folder that moves onto a copy of a helper, and where to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MoveRecord {
+    pub from: TokenPath,
+    pub to: TokenPath,
+}
+
+impl MoveRecord {
+    /// The folder pairs a copy takes: its `moves`, or else the mods folder into `plugins`.
+    pub fn pairs(moves: &[MoveRecord], plugins: &TokenPath) -> Vec<MoveRecord> {
+        if moves.is_empty() {
+            vec![MoveRecord {
+                from: TokenPath {
+                    root: crate::paths::RootToken::Mods,
+                    rel: String::new(),
+                },
+                to: plugins.clone(),
+            }]
+        } else {
+            moves.to_vec()
+        }
+    }
 }
 
 /// The mod whose copy of a helper a mod runs on, and the folder its `{mods}` files moved to.
@@ -105,6 +132,9 @@ pub struct HostRecord {
     /// The mod's files that moved there (they go back to the mods folder).
     #[serde(default)]
     pub files: Vec<TokenPath>,
+    /// The folders that moved, when not the mods folder into `plugins`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<MoveRecord>,
 }
 
 /// An optional part aVIary set up for a mod.
@@ -248,9 +278,16 @@ impl InstallState {
     /// installed) when `key` goes off or away, rather than going with it.
     pub fn goes_back_to_helper(&self, d: &InstalledMod, key: &str) -> bool {
         !d.requires.iter().any(|r| r == key)
-            && d.host
-                .as_ref()
-                .is_some_and(|h| h.key == key && self.mods.contains_key(&h.helper))
+            && d.host.as_ref().is_some_and(|h| {
+                h.key == key
+                    && (self.mods.contains_key(&h.helper)
+                        // Or another copy of it that went off for `key` and comes back with it
+                        // (VISE, off while BBC Mods is on, brings its own ViceHook back).
+                        || self.mods.values().any(|o| {
+                            o.off_for.as_deref() == Some(key)
+                                && o.provides.iter().any(|p| p.key == h.helper)
+                        }))
+            })
     }
 
     /// The mod that is on and brings its own copy of helper `key`, with that copy.
@@ -289,6 +326,7 @@ pub fn parked_path(
         .join(match p.root {
             RootToken::Exe => "exe",
             RootToken::Mods => "mods",
+            RootToken::Root => "root",
         });
     for seg in p.rel.split('/').filter(|s| !s.is_empty()) {
         out.push(seg);

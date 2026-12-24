@@ -254,12 +254,24 @@ pub fn check_entry_sites(
                 p.push(format!("{tag}: provides '{}' needs a version", pr.id));
             }
             match TokenPath::parse(&pr.plugins) {
-                Ok(t) if t.is_dir() && t.root == crate::paths::RootToken::Exe => {}
+                Ok(t) if t.is_dir() => {}
                 Ok(_) => p.push(format!(
-                    "{tag}: provides '{}': plugins must be a folder in {{exe}}, ending in /",
+                    "{tag}: provides '{}': plugins must be a folder, ending in /",
                     pr.id
                 )),
                 Err(e) => p.push(format!("{tag}: provides '{}': {e}", pr.id)),
+            }
+            for mv in &pr.moves {
+                for (what, s) in [("from", &mv.from), ("to", &mv.to)] {
+                    match TokenPath::parse(s) {
+                        Ok(t) if t.is_dir() => {}
+                        Ok(_) => p.push(format!(
+                            "{tag}: provides '{}': moves {what} must be a folder, ending in /",
+                            pr.id
+                        )),
+                        Err(e) => p.push(format!("{tag}: provides '{}': {e}", pr.id)),
+                    }
+                }
             }
         }
         for b in v.builds.keys() {

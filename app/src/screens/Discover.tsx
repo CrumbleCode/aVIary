@@ -183,8 +183,6 @@ export function TrustBadges({ mod, buildId, build }: { mod: CatalogMod; buildId?
           {t('fit.likely', { via: f.via })}
         </span>
       )}
-      {f.fit === 'untested' && <span className="badge untested">{t('fit.untested', { build })}</span>}
-      {f.fit === 'made_for' && <span className="badge untested">{t('fit.madeFor', { builds: f.builds.join(', ') })}</span>}
       {f.fit === 'broken' && <span className="badge unverified">{t('fit.broken', { build })}</span>}
       {f.fit === 'impossible' && <span className="badge unverified">{t('fit.impossible', { build })}</span>}
       {mod.trust === 'unverified' && <span className="badge unverified">{t('discover.unverified')}</span>}
