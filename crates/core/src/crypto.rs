@@ -38,7 +38,11 @@ fn seen_hashes() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
 
 fn stamp(path: &Path) -> Option<(u64, u128)> {
     let m = std::fs::metadata(path).ok()?;
-    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let t = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
     Some((m.len(), t.as_nanos()))
 }
 

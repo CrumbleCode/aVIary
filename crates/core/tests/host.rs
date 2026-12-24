@@ -1099,7 +1099,10 @@ fn bbc_mods_runs_vise_mods_and_vise_goes_off_while_it_is_on() {
     assert!(!bin.join("scripts/emotes.luau").exists());
     // The ViceHook mod as well, in BBCVIHook's vice folder.
     assert!(root.join("mods/BBCVIHook/vice/Kerosene.asi").is_file());
-    assert!(root.join("mods/BBCVIHook/vice/Kerosene/themes/dark.json").is_file());
+    assert!(
+        root.join("mods/BBCVIHook/vice/Kerosene/themes/dark.json")
+            .is_file()
+    );
     assert!(!bin.join("mods/Kerosene.asi").exists());
     assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
 
@@ -1160,5 +1163,11 @@ fn a_vise_mod_installed_while_bbc_mods_is_on_needs_no_vise() {
     // Out again, the folder is as it was.
     w.engine.uninstall(w.t(), "emotes", false).unwrap();
     w.engine.uninstall(w.t(), "bbc-mods", false).unwrap();
-    assert!(!root.join("mods/BBCVIHook").exists() || fs::read_dir(root.join("mods/BBCVIHook")).unwrap().next().is_none());
+    assert!(
+        !root.join("mods/BBCVIHook").exists()
+            || fs::read_dir(root.join("mods/BBCVIHook"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
 }

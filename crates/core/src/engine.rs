@@ -1546,7 +1546,9 @@ impl Engine {
                         Some(ProblemKind::Missing)
                     } else if m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)) {
                         None
-                    } else if crate::crypto::sha256_file_seen(&p).ok().as_deref() != Some(f.sha256.as_str()) {
+                    } else if crate::crypto::sha256_file_seen(&p).ok().as_deref()
+                        != Some(f.sha256.as_str())
+                    {
                         Some(ProblemKind::Changed)
                     } else {
                         None
@@ -2076,11 +2078,7 @@ fn remove_files(
             continue;
         }
         let on = f.path.resolve(roots);
-        let rel = format!(
-            "{}{}",
-            f.path.root.dir_name(),
-            f.path.rel
-        );
+        let rel = format!("{}{}", f.path.root.dir_name(), f.path.rel);
         // A copy parked because `.off` was taken is only ever this mod's.
         let parked = tx.parked(&m.key, &f.path);
         if parked.exists() {
@@ -2613,9 +2611,11 @@ fn can_move(m: &InstalledMod, pr: &crate::state::ProvideRecord) -> bool {
         m.files.iter().any(|f| f.path.root == RootToken::Mods)
             && movable(m.files.iter().map(|f| &f.path))
     } else {
-        m.files
-            .iter()
-            .any(|f| pr.moves.iter().any(|mv| rebase(&f.path, &mv.from, &mv.to).is_some()))
+        m.files.iter().any(|f| {
+            pr.moves
+                .iter()
+                .any(|mv| rebase(&f.path, &mv.from, &mv.to).is_some())
+        })
     }
 }
 
@@ -2655,9 +2655,11 @@ fn relocate(
             (None, Some(h)) => MoveRecord::pairs(&h.moves, &h.plugins)
                 .iter()
                 .find_map(|mv| rebase(p, &mv.from, &mv.to)),
-            (Some(old), None) if old.files.contains(p) => MoveRecord::pairs(&old.moves, &old.plugins)
-                .iter()
-                .find_map(|mv| rebase(p, &mv.to, &mv.from)),
+            (Some(old), None) if old.files.contains(p) => {
+                MoveRecord::pairs(&old.moves, &old.plugins)
+                    .iter()
+                    .find_map(|mv| rebase(p, &mv.to, &mv.from))
+            }
             _ => None,
         }
     };
