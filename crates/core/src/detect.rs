@@ -38,8 +38,18 @@ const SKIP: [&str; 14] = [
 ];
 
 /// Where the quick scan looks.
-pub fn default_scan_roots() -> Vec<PathBuf> {
+pub fn default_scan_roots(builds: &[BuildDef]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    // Launchers that install their build in AppData (one folder per version) come first: they
+    // are small and the drive scan may run out of time before it gets there.
+    for b in builds {
+        for s in &b.search {
+            let p = expand_build_template(s, Path::new(""), Path::new(""));
+            if p.is_absolute() && p.is_dir() && !roots.contains(&p) {
+                roots.push(p);
+            }
+        }
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         for d in ["Desktop", "Downloads", "Documents", "Games"] {
             roots.push(home.join(d));
@@ -314,6 +324,47 @@ mod tests {
         assert_eq!(lmb.build_id, "larp-more-better");
         assert_eq!(lmb.label, "renamed (larp-more-better)");
         assert_eq!(id("other", false).build_id, "larpcity");
+    }
+
+    #[test]
+    fn knows_the_popular_forks_by_their_release_layout() {
+        // Each layout as the fork's own release zip unpacks (PortWatch's most tested builds).
+        let t = tempfile::tempdir().unwrap();
+        let cases: &[(&str, &[&str], &str, &str)] = &[
+            // (folder, files, the exe aVIary should pick, build id)
+            ("TEQUILA", &["launch.exe", "runner/bin/tequila.exe"], "runner/bin/tequila.exe", "tequila"),
+            ("yotikz", &["Yotikz.exe", "bin/yotikz.exe"], "bin/yotikz.exe", "yotikz"),
+            ("Kelvaroq", &["Kelvaroq.exe", "native/kelvaroq-engine.exe"], "native/kelvaroq-engine.exe", "kelvaroq"),
+            ("ReVIve", &["revive.exe", "revive-runtime.exe"], "revive-runtime.exe", "revive"),
+            ("Palmline", &["palmline.exe", "Palmline-Launcher/Palmline-Launcher.exe"], "palmline.exe", "palmline"),
+            ("limber", &["LimberDev.exe", "LimberDevLauncher.exe"], "LimberDev.exe", "limberdev"),
+            ("Hyperport", &["Hyperport.exe", "HyperportLauncher.exe"], "Hyperport.exe", "hyperport"),
+            ("VCRR", &["vcrr-launcher.exe", "bin/vcrr.exe"], "bin/vcrr.exe", "vcrr"),
+            ("Flint", &["Flint-Launcher.exe", "bin/flint-vi.exe"], "bin/flint-vi.exe", "flint-vi"),
+            ("VIvid", &["VIvid-launcher.exe", "bin/VIvid.exe"], "bin/VIvid.exe", "vivid"),
+            ("VDL", &["vdl-fsr.exe", "vdl-fsr-launcher.exe"], "vdl-fsr.exe", "vdl-fsr"),
+            ("MiamiVice", &["MiamiVice.exe", "MiamiViceRuntime.exe"], "MiamiViceRuntime.exe", "miamivice"),
+            ("ctavi", &["ctavi.exe"], "ctavi.exe", "ctavi"),
+            ("VIgilante", &["vigilante.exe"], "vigilante.exe", "vigilante"),
+            ("Omega", &["omega.exe"], "omega.exe", "omega"),
+            ("delphinium", &["delphinium.exe"], "delphinium.exe", "delphinium"),
+            ("Bandaid", &["Bandaid.exe", "bin/larp.exe"], "bin/larp.exe", "bandaid"),
+            ("VIctorySuspect", &["versions/v2.1.0/victory-suspect.exe"], "versions/v2.1.0/victory-suspect.exe", "victory-suspect"),
+            ("LarpCeption", &["bin/larp.exe"], "bin/larp.exe", "larpcity"),
+            ("vodka-rdna", &["vodka.exe", "vodka-launcher.exe"], "vodka.exe", "vodka"),
+        ];
+        for (folder, files, exe, id) in cases {
+            let r = t.path().join(folder);
+            for f in *files {
+                let p = r.join(f);
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(&p, b"x").unwrap();
+            }
+            let found = resolve_folder(&r, &builds());
+            assert_eq!(found.len(), 1, "{folder}: {found:?}");
+            assert_eq!(found[0].build_id, *id, "{folder}");
+            assert_eq!(found[0].exe, r.join(exe), "{folder}");
+        }
     }
 
     #[test]

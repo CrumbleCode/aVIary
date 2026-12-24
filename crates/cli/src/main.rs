@@ -176,7 +176,7 @@ fn run(cli: Cli) -> aviary_core::Result<()> {
                 None => {
                     let stop = AtomicBool::new(false);
                     detect::scan(
-                        &detect::default_scan_roots(),
+                        &detect::default_scan_roots(&builds),
                         &builds,
                         4,
                         Duration::from_secs(10),

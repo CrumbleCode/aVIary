@@ -1,7 +1,7 @@
 //! The operations: install, switch on/off, update, roll back, uninstall, manually placed files, safe mode
 //! and repair. Every change to a build folder runs inside one journaled transaction (`tx`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use crate::paths::{DataDirs, RootToken, Roots, TokenPath};
 use crate::rules::{self, Placement};
 use crate::state::{
     BackupRecord, FileRecord, HostRecord, IniRecord, InstallState, InstalledMod, InstallerRecord,
-    ProgramRecord, ProvideRecord, SafeMode, off_path, parked_path,
+    MoveRecord, ProgramRecord, ProvideRecord, SafeMode, off_path, parked_path,
 };
 use crate::tx::{self, Recovery, Tx};
 
@@ -107,21 +107,17 @@ pub struct PlanConflict {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanWarning {
-    Untested {
+    /// Known not to work on this build (`build`): the mod's README, its issues or players say so.
+    Broken {
         key: String,
         name: String,
+        build: String,
     },
     /// Works on a build of the same family (`via`), not confirmed on this one.
     Likely {
         key: String,
         name: String,
         via: String,
-    },
-    /// Made for builds of another family; may still work.
-    MadeFor {
-        key: String,
-        name: String,
-        builds: Vec<String>,
     },
     Unverified {
         key: String,
@@ -258,7 +254,9 @@ fn to_token(roots: &Roots, p: &Path) -> Option<TokenPath> {
             rel: rel.join("/"),
         })
     };
-    mk(RootToken::Mods, &roots.mods).or_else(|| mk(RootToken::Exe, &roots.exe))
+    mk(RootToken::Mods, &roots.mods)
+        .or_else(|| mk(RootToken::Exe, &roots.exe))
+        .or_else(|| mk(RootToken::Root, &roots.root))
 }
 
 impl Engine {
@@ -456,11 +454,12 @@ impl Engine {
                 continue;
             };
             let targets = claimed_targets(cm, &step.version, &state);
-            for m in state
-                .mods
-                .values()
-                .filter(|m| m.enabled && !planned.contains(m.key.as_str()))
-            {
+            // A helper that a mod of this plan brings its own copy of goes off first: no conflict.
+            for m in state.mods.values().filter(|m| {
+                m.enabled
+                    && !planned.contains(m.key.as_str())
+                    && !stand_ins.iter().any(|si| si.helper == m.key)
+            }) {
                 let theirs: HashSet<String> = m
                     .claims
                     .iter()
@@ -594,14 +593,12 @@ impl Engine {
         let checked = cm.trust != Trust::Unverified;
         match crate::compat::fit_version(v, t.build, &catalog.builds) {
             Fit::Works => {}
-            Fit::Broken => {
-                if plan.blocked.is_none() {
-                    plan.blocked = Some(format!(
-                        "{} does not work with {}",
-                        cm.entry.name, t.build.name
-                    ));
-                }
-            }
+            // Known not to work here (its README, issues or players say so): said, not refused.
+            Fit::Broken => plan.warnings.push(PlanWarning::Broken {
+                key: cm.key.clone(),
+                name: cm.entry.name.clone(),
+                build: t.build.name.clone(),
+            }),
             Fit::Impossible { .. } => {
                 if plan.blocked.is_none() {
                     plan.blocked = Some(format!(
@@ -615,15 +612,8 @@ impl Engine {
                 name: cm.entry.name.clone(),
                 via,
             }),
-            Fit::MadeFor { builds } if checked => plan.warnings.push(PlanWarning::MadeFor {
-                key: cm.key.clone(),
-                name: cm.entry.name.clone(),
-                builds,
-            }),
-            Fit::Untested if checked => plan.warnings.push(PlanWarning::Untested {
-                key: cm.key.clone(),
-                name: cm.entry.name.clone(),
-            }),
+            // Nobody tried it here yet, or it was made for other builds: nothing to say. A note
+            // without a known problem only scares players off mods that work.
             _ => {}
         }
         if cm.trust == Trust::Unverified {
@@ -814,13 +804,37 @@ impl Engine {
             .filter_map(|m| m.host.as_ref().map(|h| (m.key.clone(), h.key.clone())))
             .collect();
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "apply")?;
-        for key in disable_first {
+        // Helpers that a mod of these steps brings its own copy of, by the mod that brings it.
+        let brought: HashMap<String, String> = steps
+            .iter()
+            .filter(|s| s.action != Action::Nothing)
+            .filter_map(|s| {
+                let cm = catalog.get(&s.key)?;
+                Some((cm, s, cm.entry.version(&s.version)?))
+            })
+            .flat_map(|(cm, s, v)| {
+                v.provides
+                    .iter()
+                    .map(move |p| (helper_key(&cm.source_id, &p.id), s.key.clone()))
+            })
+            .collect();
+        let mut first: Vec<String> = disable_first.to_vec();
+        for h in brought.keys() {
+            if state.mods.get(h).is_some_and(|m| m.enabled) && !first.contains(h) {
+                first.push(h.clone());
+            }
+        }
+        for key in &first {
             if let Some(mut m) = state.mods.get(key).cloned()
                 && m.enabled
             {
                 report
                     .changed_files
                     .extend(toggle(&mut tx, &roots, &mut m, false)?);
+                // Off for the mod that brings its own copy: back on once that mod goes.
+                if let Some(by) = brought.get(key) {
+                    m.off_for = Some(by.clone());
+                }
                 state.mods.insert(key.clone(), m);
                 report.done.push(format!("off:{key}"));
             }
@@ -1128,6 +1142,18 @@ impl Engine {
                         .changed_files
                         .extend(toggle(&mut tx, &roots, &mut dep, true)?);
                     state.mods.insert(r.clone(), dep);
+                }
+            }
+            // A helper it brings its own copy of goes off first: the two may share a file (BBC Mods
+            // and VISE both load through xinput1_4.dll). It comes back on when this mod goes.
+            for p in &m.provides {
+                if let Some(mut h) = state.mods.get(&p.key).cloned().filter(|h| h.enabled) {
+                    report
+                        .changed_files
+                        .extend(toggle(&mut tx, &roots, &mut h, false)?);
+                    h.off_for = Some(m.key.clone());
+                    report.done.push(format!("off:{}", p.key));
+                    state.mods.insert(p.key.clone(), h);
                 }
             }
             check_enable_conflicts(&state, &m)?;
@@ -1509,6 +1535,9 @@ impl Engine {
         let roots = t.roots();
         let roots_missing = !t.install.exe.is_file();
         let mut problems = vec![];
+        let memory = self.dirs.cache().join("file-hashes.json");
+        static LOADED: std::sync::Once = std::sync::Once::new();
+        LOADED.call_once(|| crate::crypto::load_hash_memory(&memory));
         if !roots_missing {
             for m in state.mods.values() {
                 for f in &m.files {
@@ -1517,7 +1546,7 @@ impl Engine {
                         Some(ProblemKind::Missing)
                     } else if m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)) {
                         None
-                    } else if sha256_file(&p).ok().as_deref() != Some(f.sha256.as_str()) {
+                    } else if crate::crypto::sha256_file_seen(&p).ok().as_deref() != Some(f.sha256.as_str()) {
                         Some(ProblemKind::Changed)
                     } else {
                         None
@@ -1532,6 +1561,9 @@ impl Engine {
                     }
                 }
             }
+        }
+        if !roots_missing {
+            crate::crypto::save_hash_memory(&memory);
         }
         Ok(RepairReport {
             recovery,
@@ -2046,11 +2078,7 @@ fn remove_files(
         let on = f.path.resolve(roots);
         let rel = format!(
             "{}{}",
-            if f.path.root == RootToken::Exe {
-                "exe/"
-            } else {
-                "mods/"
-            },
+            f.path.root.dir_name(),
             f.path.rel
         );
         // A copy parked because `.off` was taken is only ever this mod's.
@@ -2299,11 +2327,7 @@ fn deploy(
                 let stored = format!(
                     "foreign/{}/{}{}",
                     tx.id(),
-                    if p.to.root == RootToken::Exe {
-                        "exe/"
-                    } else {
-                        "mods/"
-                    },
+                    p.to.root.dir_name(),
                     actual_rel.rel
                 );
                 let sha = sha256_file(&existing)?;
@@ -2443,6 +2467,16 @@ fn record(
                     version: p.version.clone(),
                     plugins: TokenPath::parse(&p.plugins).ok().filter(|t| t.is_dir())?,
                     files: vec![],
+                    moves: p
+                        .moves
+                        .iter()
+                        .map(|mv| {
+                            Some(MoveRecord {
+                                from: TokenPath::parse(&mv.from).ok().filter(|t| t.is_dir())?,
+                                to: TokenPath::parse(&mv.to).ok().filter(|t| t.is_dir())?,
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?,
                 })
             })
             .collect(),
@@ -2553,23 +2587,36 @@ fn movable<'a>(mut files: impl Iterator<Item = &'a TokenPath>) -> bool {
 /// The copy of a helper a mod should run on now: one that a mod that is on brings, of a helper this mod
 /// needs. `None`: it runs on the helper itself.
 fn wanted_host(state: &InstallState, m: &InstalledMod) -> Option<HostRecord> {
-    // A mod already on a copy was movable when it moved; its files are no longer in the mods folder.
-    if m.installer.is_some()
-        || (m.host.is_none()
-            && (!m.files.iter().any(|f| f.path.root == RootToken::Mods)
-                || !movable(m.files.iter().map(|f| &f.path))))
-    {
+    if m.installer.is_some() {
         return None;
     }
     m.requires.iter().find_map(|r| {
         let (p, pr) = state.provider(r)?;
-        (p.key != m.key).then(|| HostRecord {
+        // A mod already on a copy was movable when it moved; its files are no longer where they were.
+        if p.key == m.key || (m.host.is_none() && !can_move(m, pr)) {
+            return None;
+        }
+        Some(HostRecord {
             key: p.key.clone(),
             helper: r.clone(),
             plugins: pr.plugins.clone(),
             files: vec![],
+            moves: pr.moves.clone(),
         })
     })
+}
+
+/// Whether mod `m` has files that copy `pr` takes. Into a plugins folder, a `.dll` straight in the
+/// mods folder cannot go: the build loads those itself.
+fn can_move(m: &InstalledMod, pr: &crate::state::ProvideRecord) -> bool {
+    if pr.moves.is_empty() {
+        m.files.iter().any(|f| f.path.root == RootToken::Mods)
+            && movable(m.files.iter().map(|f| &f.path))
+    } else {
+        m.files
+            .iter()
+            .any(|f| pr.moves.iter().any(|mv| rebase(&f.path, &mv.from, &mv.to).is_some()))
+    }
 }
 
 /// `p` moved from folder `from` to folder `to`, when it lies in `from`.
@@ -2603,14 +2650,14 @@ fn relocate(
         .get(key)
         .cloned()
         .ok_or_else(|| Error::NotFound(key.into()))?;
-    let mods_root = TokenPath {
-        root: RootToken::Mods,
-        rel: String::new(),
-    };
     let map = |p: &TokenPath| -> Option<TokenPath> {
         match (&m.host, &to) {
-            (None, Some(h)) => rebase(p, &mods_root, &h.plugins),
-            (Some(old), None) if old.files.contains(p) => rebase(p, &old.plugins, &mods_root),
+            (None, Some(h)) => MoveRecord::pairs(&h.moves, &h.plugins)
+                .iter()
+                .find_map(|mv| rebase(p, &mv.from, &mv.to)),
+            (Some(old), None) if old.files.contains(p) => MoveRecord::pairs(&old.moves, &old.plugins)
+                .iter()
+                .find_map(|mv| rebase(p, &mv.to, &mv.from)),
             _ => None,
         }
     };
@@ -2652,11 +2699,7 @@ fn relocate(
                 let stored = format!(
                     "foreign/{}/{}{}",
                     tx.id(),
-                    if actual.root == RootToken::Exe {
-                        "exe/"
-                    } else {
-                        "mods/"
-                    },
+                    actual.root.dir_name(),
                     actual.rel
                 );
                 let sha = sha256_file(&dst)?;
@@ -2714,6 +2757,24 @@ fn settle(
     roots: &Roots,
     report: &mut Report,
 ) -> Result<()> {
+    // A helper that comes back on can bring a copy of another helper with it (VISE, back once BBC
+    // Mods goes, brings its ViceHook): the mods that need that one move onto it in the next round.
+    for _ in 0..3 {
+        if !settle_once(tx, dirs, state, roots, report)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// One round of [`settle`]; whether a helper came back on.
+fn settle_once(
+    tx: &mut Tx,
+    dirs: &DataDirs,
+    state: &mut InstallState,
+    roots: &Roots,
+    report: &mut Report,
+) -> Result<bool> {
     let on: Vec<String> = state
         .mods
         .values()
@@ -2814,6 +2875,7 @@ fn settle(
         .flat_map(|m| m.requires.iter().cloned())
         .filter(|r| !stood_in.iter().any(|(h, _)| h == r))
         .collect();
+    let mut back_on = false;
     for h in needed {
         if let Some(mut real) = state
             .mods
@@ -2826,8 +2888,10 @@ fn settle(
                 .changed_files
                 .extend(toggle(tx, roots, &mut real, true)?);
             report.done.push(format!("on:{h}"));
+            back_on |= !real.provides.is_empty();
             state.mods.insert(h, real);
         }
     }
-    remove_empty_dirs(tx, state, roots)
+    remove_empty_dirs(tx, state, roots)?;
+    Ok(back_on)
 }

@@ -189,6 +189,7 @@ impl World {
             id: "vicehook".into(),
             version: "0.17.0".into(),
             plugins: "{exe}/plugins/".into(),
+            moves: vec![],
         }];
         let kero = |v: &str, n: &str| {
             zip(
@@ -307,6 +308,76 @@ impl World {
                         &[],
                     )],
                 ),
+                entry(
+                    "emotes",
+                    "Emotes",
+                    ModKind::Mod,
+                    &[],
+                    &[("vise", None)],
+                    vec![version(
+                        "1.0.0",
+                        zip(
+                            &z.join("emotes.zip"),
+                            &[
+                                ("plugins/emotes.asi", b"emotes"),
+                                ("scripts/emotes.luau", b"print(2)"),
+                            ],
+                        ),
+                        &[
+                            ("plugins/emotes.asi", "{exe}/plugins/"),
+                            ("scripts/emotes.luau", "{exe}/scripts/"),
+                        ],
+                        &[],
+                    )],
+                ),
+                {
+                    let mut v = version(
+                        "0.7.80",
+                        zip(
+                            &z.join("bbc.zip"),
+                            &[
+                                ("bin/xinput1_4.dll", b"bbc loader"),
+                                ("bin/bbc_mods.dll", b"bbc mods"),
+                            ],
+                        ),
+                        &[
+                            ("bin/xinput1_4.dll", "{exe}/"),
+                            ("bin/bbc_mods.dll", "{exe}/"),
+                        ],
+                        &[],
+                    );
+                    v.provides = vec![
+                        Provide {
+                            id: "vise".into(),
+                            version: "0.9.5".into(),
+                            plugins: "{root}/mods/BBCVIHook/plugins/".into(),
+                            moves: vec![
+                                Move {
+                                    from: "{exe}/plugins/".into(),
+                                    to: "{root}/mods/BBCVIHook/plugins/".into(),
+                                },
+                                Move {
+                                    from: "{exe}/scripts/".into(),
+                                    to: "{root}/mods/BBCVIHook/scripts/".into(),
+                                },
+                            ],
+                        },
+                        Provide {
+                            id: "vicehook".into(),
+                            version: "0.20.0".into(),
+                            plugins: "{root}/mods/BBCVIHook/vice/".into(),
+                            moves: vec![],
+                        },
+                    ];
+                    entry(
+                        "bbc-mods",
+                        "BBC Mods",
+                        ModKind::Mod,
+                        &["{exe}/xinput1_4.dll", "{exe}/bbc_mods.dll"],
+                        &[],
+                        vec![v],
+                    )
+                },
             ],
             problems: vec![],
             offline: false,
@@ -993,4 +1064,101 @@ fn vise_installed_by_0_1_8_switches_the_build_s_own_vicehook_off_at_start() {
         .refresh_installed(w.t(), &w.catalog, &noop)
         .unwrap();
     assert!(r.foreign_off.is_empty());
+}
+
+#[test]
+fn bbc_mods_runs_vise_mods_and_vise_goes_off_while_it_is_on() {
+    let w = World::new();
+    w.install("emotes");
+    w.install("kerosene");
+    let bin = w.bin();
+    // LarpCity: larp.exe in bin; BBCVIHook reads the mods folder beside bin.
+    let root = bin.parent().unwrap().to_path_buf();
+    assert!(bin.join("plugins/emotes.asi").is_file());
+    assert_eq!(fs::read(bin.join("xinput1_4.dll")).unwrap(), b"vise loader");
+
+    // BBC Mods and VISE share xinput1_4.dll: no conflict, VISE goes off first.
+    let plan = w
+        .engine
+        .plan_install(w.t(), &w.catalog, "bbc-mods", None)
+        .unwrap();
+    assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    assert!(plan.blocked.is_none());
+    w.install("bbc-mods");
+    assert_eq!(fs::read(bin.join("xinput1_4.dll")).unwrap(), b"bbc loader");
+    assert!(!w.on("vise"));
+    let s = w.engine.state(w.t()).unwrap();
+    assert_eq!(s.mods["vise"].off_for.as_deref(), Some("bbc-mods"));
+    // The VISE mod runs on BBCVIHook: its plugins and scripts are in mods\BBCVIHook.
+    assert_eq!(
+        fs::read(root.join("mods/BBCVIHook/plugins/emotes.asi")).unwrap(),
+        b"emotes"
+    );
+    assert!(root.join("mods/BBCVIHook/scripts/emotes.luau").is_file());
+    assert!(!bin.join("plugins/emotes.asi").exists());
+    assert!(!bin.join("scripts/emotes.luau").exists());
+    // The ViceHook mod as well, in BBCVIHook's vice folder.
+    assert!(root.join("mods/BBCVIHook/vice/Kerosene.asi").is_file());
+    assert!(root.join("mods/BBCVIHook/vice/Kerosene/themes/dark.json").is_file());
+    assert!(!bin.join("mods/Kerosene.asi").exists());
+    assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
+
+    // BBC Mods off: VISE comes back and the mods move back to where VISE loads them.
+    w.engine
+        .set_enabled(w.t(), "bbc-mods", false, false, &[])
+        .unwrap();
+    assert!(w.on("vise"));
+    assert_eq!(fs::read(bin.join("xinput1_4.dll")).unwrap(), b"vise loader");
+    assert!(bin.join("plugins/emotes.asi").is_file());
+    assert!(bin.join("scripts/emotes.luau").is_file());
+    assert!(!root.join("mods/BBCVIHook/plugins/emotes.asi").exists());
+    assert!(bin.join("plugins/Kerosene.asi").is_file());
+    assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
+
+    // And on again: the same as installing it.
+    w.engine
+        .set_enabled(w.t(), "bbc-mods", true, false, &[])
+        .unwrap();
+    assert!(!w.on("vise"));
+    assert_eq!(fs::read(bin.join("xinput1_4.dll")).unwrap(), b"bbc loader");
+    assert!(root.join("mods/BBCVIHook/plugins/emotes.asi").is_file());
+    assert!(root.join("mods/BBCVIHook/vice/Kerosene.asi").is_file());
+    assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
+
+    // Removed: everything as before BBC Mods came.
+    w.engine.uninstall(w.t(), "bbc-mods", false).unwrap();
+    assert!(w.on("vise"));
+    assert_eq!(fs::read(bin.join("xinput1_4.dll")).unwrap(), b"vise loader");
+    assert!(bin.join("plugins/emotes.asi").is_file());
+    assert!(!bin.join("bbc_mods.dll").exists());
+    assert!(w.engine.repair(w.t()).unwrap().problems.is_empty());
+}
+
+#[test]
+fn a_vise_mod_installed_while_bbc_mods_is_on_needs_no_vise() {
+    let w = World::new();
+    w.install("bbc-mods");
+    let plan = w
+        .engine
+        .plan_install(w.t(), &w.catalog, "emotes", None)
+        .unwrap();
+    let keys: Vec<&str> = plan.steps.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(keys, ["emotes"]);
+    w.install("emotes");
+    let bin = w.bin();
+    // LarpCity: larp.exe in bin; BBCVIHook reads the mods folder beside bin.
+    let root = bin.parent().unwrap().to_path_buf();
+    assert!(root.join("mods/BBCVIHook/plugins/emotes.asi").is_file());
+    assert!(root.join("mods/BBCVIHook/scripts/emotes.luau").is_file());
+    assert!(!w.engine.state(w.t()).unwrap().mods.contains_key("vise"));
+    // VISE itself cannot come in beside BBC Mods.
+    let p = w
+        .engine
+        .plan_install(w.t(), &w.catalog, "vise", None)
+        .unwrap();
+    assert!(p.blocked.unwrap().contains("BBC Mods is on"));
+    // Out again, the folder is as it was.
+    w.engine.uninstall(w.t(), "emotes", false).unwrap();
+    w.engine.uninstall(w.t(), "bbc-mods", false).unwrap();
+    assert!(!root.join("mods/BBCVIHook").exists() || fs::read_dir(root.join("mods/BBCVIHook")).unwrap().next().is_none());
 }

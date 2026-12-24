@@ -63,6 +63,12 @@ pub fn check_rule(rule: &InstallRule) -> Result<TokenPath> {
         )));
     }
     let to = TokenPath::parse(&rule.to)?;
+    if to.root == crate::paths::RootToken::Root {
+        return Err(Error::Invalid(format!(
+            "'to' '{}' must start with {{exe}} or {{mods}}",
+            rule.to
+        )));
+    }
     if (has_glob(&rule.from) || rule.from.ends_with('/')) && !to.is_dir() {
         return Err(Error::Invalid(format!(
             "'{}' matches several files, so 'to' must end with '/'",
