@@ -156,7 +156,8 @@
         "{localappdata}/VIctorySuspect/mods"
       ],
       "processes": [
-        "victory-suspect.exe"
+        "victory-suspect.exe",
+        "victory-suspect-znver5.exe"
       ],
       "detect": {
         "files_near_exe": [],

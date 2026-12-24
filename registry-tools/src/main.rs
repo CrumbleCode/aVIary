@@ -693,6 +693,15 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
             if entry.versions.iter().any(|v| strip(&v.version) == ver) {
                 continue;
             }
+            // A release the entry already has under a version of the curator's own ("1.1" for the
+            // tag "205evo2-v1.1", whose name starts with a digit): not a new one.
+            if entry
+                .versions
+                .iter()
+                .any(|v| tag_of(&v.asset.url).as_deref() == Some(rel.tag_name.as_str()))
+            {
+                continue;
+            }
             // The same download under this release's version.
             let (url, size_hint) = if tag_zip {
                 (
