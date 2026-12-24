@@ -76,9 +76,9 @@
     "featured": "Uitgelicht",
     "allMods": "Alle mods",
     "view": "Bekijken",
-    "showUnavailable_one": "Toon {{count}} mod die niet werkt met {{build}}",
-    "showUnavailable_other": "Toon {{count}} mods die niet werken met {{build}}",
-    "hideUnavailable": "Verberg mods die niet werken met {{build}}",
+    "showUnavailable_one": "Toon {{count}} mod die niet kan draaien op {{build}}",
+    "showUnavailable_other": "Toon {{count}} mods die niet kunnen draaien op {{build}}",
+    "hideUnavailable": "Verberg mods die niet kunnen draaien op {{build}}",
     "refresh": "Vernieuwen",
     "refreshHelp": "Haal de nieuwste lijst met mods op"
   },

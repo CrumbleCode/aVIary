@@ -76,9 +76,9 @@
     "featured": "Featured",
     "allMods": "All mods",
     "view": "View",
-    "showUnavailable_one": "Show {{count}} mod that doesn't work with {{build}}",
-    "showUnavailable_other": "Show {{count}} mods that don't work with {{build}}",
-    "hideUnavailable": "Hide mods that don't work with {{build}}",
+    "showUnavailable_one": "Show {{count}} mod that can't run on {{build}}",
+    "showUnavailable_other": "Show {{count}} mods that can't run on {{build}}",
+    "hideUnavailable": "Hide mods that can't run on {{build}}",
     "refresh": "Refresh",
     "refreshHelp": "Get the newest list of mods"
   },
