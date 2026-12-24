@@ -40,7 +40,10 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
     })
     const released = (m: CatalogMod) => latestVersion(m.entry)?.released ?? ''
     const created = (m: CatalogMod) => m.entry.repo_created ?? m.entry.versions.map((v) => v.released).sort()[0] ?? ''
-    const rank = (m: CatalogMod) => (unavailable(modFit(m, buildId)) ? 1 : 0)
+    const rank = (m: CatalogMod) => {
+      const f = modFit(m, buildId)
+      return unavailable(f) ? 2 : f.fit === 'broken' ? 1 : 0
+    }
     const sorted = list.sort((a, b) => {
       if (rank(a) !== rank(b)) return rank(a) - rank(b)
       if (sort === 'new') return created(b).localeCompare(created(a))

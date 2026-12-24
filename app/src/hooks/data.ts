@@ -71,9 +71,10 @@ export function modFit(mod: CatalogMod, buildId: string | undefined): Fit {
   return (buildId && mod.fit?.[buildId]) || { fit: 'untested' }
 }
 
-/** A mod that cannot be installed on this build, or is known not to work there. */
+/** A mod that cannot be installed on this build at all. One known not to work there ('broken') is
+ * still shown, with a note, and can be installed. */
 export function unavailable(f: Fit): boolean {
-  return f.fit === 'broken' || f.fit === 'impossible'
+  return f.fit === 'impossible'
 }
 
 export function buildName(catalog: Catalog | undefined, id: string | undefined): string {
