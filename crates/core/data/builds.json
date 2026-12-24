@@ -269,7 +269,6 @@
       ],
       "mods_dirs": [
         "{exe}/mods",
-        "{exe}/../mods",
         "{localappdata}/VictoryX/mods"
       ],
       "processes": [
