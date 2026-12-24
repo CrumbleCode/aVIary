@@ -322,6 +322,7 @@
     "delete": "Lijst verwijderen",
     "deleteHelp": "Verwijdert deze lijst; je mods blijven geïnstalleerd.",
     "help": "Een modlijst onthoudt welke mods aan staan. Wissel van lijst om in één keer je hele set te veranderen; mods blijven geïnstalleerd. Mods met een eigen installer horen niet bij lijsten.",
+    "helpEmpty": "Nog geen mods. Kreeg je een modlijst van iemand (een regel die begint met AVIARY-LIST:)? Importeer die om al zijn mods in één keer te installeren.",
     "switching": "Overschakelen naar {{name}}…",
     "newTitle": "Nieuwe modlijst",
     "newText": "De nieuwe lijst begint met de mods die nu aan staan. Zet daarna mods aan en uit; de lijst onthoudt het.",
