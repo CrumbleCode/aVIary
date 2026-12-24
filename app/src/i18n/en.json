@@ -322,6 +322,7 @@
     "delete": "Delete list",
     "deleteHelp": "Deletes this list; your mods stay installed.",
     "help": "A mod list remembers which mods are on. Switch lists to change your whole set at once; mods stay installed. Mods with their own installer are not part of lists.",
+    "helpEmpty": "No mods yet. Got a mod list from someone (a line that starts with AVIARY-LIST:)? Import it to install all its mods at once.",
     "switching": "Switching to {{name}}…",
     "newTitle": "New mod list",
     "newText": "The new list starts with the mods that are on now. Switch mods on and off afterwards; the list remembers.",

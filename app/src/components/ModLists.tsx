@@ -19,8 +19,14 @@ type Open =
 const sourceLabel = (s: SharedSource) =>
   s === 'official' ? 'aVIary' : 'registry' in s ? s.registry.url : `github.com/${s.github.repo}`
 
-/** The mod list bar on My mods: pick a list, make, rename, delete, share and import lists. */
-export function ModLists({ importText, onImportShown }: { importText?: string | null; onImportShown?: () => void } = {}) {
+/** The mod list bar on My mods: pick a list, make, rename, delete, share and import lists. With no mods
+ * installed (`empty`) only Import is offered, plus the picker when there are other lists: new, share and
+ * rename have nothing to work with then. */
+export function ModLists({
+  empty = false,
+  importText,
+  onImportShown,
+}: { empty?: boolean; importText?: string | null; onImportShown?: () => void } = {}) {
   const { t } = useTranslation()
   const flow = useFlow()
   const lists = useModLists()
@@ -45,43 +51,51 @@ export function ModLists({ importText, onImportShown }: { importText?: string | 
 
   return (
     <section className="lists-bar" aria-label={t('lists.title')}>
-      <label className="lists-pick">
-        <span className="eyebrow">{t('lists.title')}</span>
-        <select className="select" value={active} onChange={(e) => switchTo(e.target.value)}>
-          {names.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
+      {empty && names.length < 2 ? (
+        <span className="eyebrow lists-pick">{t('lists.title')}</span>
+      ) : (
+        <label className="lists-pick">
+          <span className="eyebrow">{t('lists.title')}</span>
+          <select className="select" value={active} onChange={(e) => switchTo(e.target.value)}>
+            {names.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="row wrap">
-        <button type="button" className="btn-secondary small" onClick={() => (setName(''), setOpen({ kind: 'new' }))}>
-          <ListPlus size={15} />
-          {t('lists.new')}
-        </button>
-        <button type="button" className="btn-secondary small" onClick={() => (setName(active), setOpen({ kind: 'rename', name: active }))}>
-          <Pencil size={15} />
-          {t('lists.rename')}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary small"
-          onClick={() =>
-            void api
-              .exportList(active)
-              .then((code) => setOpen({ kind: 'share', name: active, code }))
-              .catch((e) => flow.run('', () => Promise.reject(e)))
-          }
-        >
-          <Share2 size={15} />
-          {t('lists.share')}
-        </button>
+        {!empty && (
+          <>
+            <button type="button" className="btn-secondary small" onClick={() => (setName(''), setOpen({ kind: 'new' }))}>
+              <ListPlus size={15} />
+              {t('lists.new')}
+            </button>
+            <button type="button" className="btn-secondary small" onClick={() => (setName(active), setOpen({ kind: 'rename', name: active }))}>
+              <Pencil size={15} />
+              {t('lists.rename')}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary small"
+              onClick={() =>
+                void api
+                  .exportList(active)
+                  .then((code) => setOpen({ kind: 'share', name: active, code }))
+                  .catch((e) => flow.run('', () => Promise.reject(e)))
+              }
+            >
+              <Share2 size={15} />
+              {t('lists.share')}
+            </button>
+          </>
+        )}
         <button type="button" className="btn-secondary small" onClick={() => setOpen({ kind: 'import' })}>
           <Upload size={15} />
           {t('lists.import')}
         </button>
-        {names.length > 1 && (
+        {!empty && names.length > 1 && (
           <button
             type="button"
             className="btn-ghost small danger"
@@ -100,7 +114,7 @@ export function ModLists({ importText, onImportShown }: { importText?: string | 
           </button>
         )}
       </div>
-      <p className="muted small lists-help">{t('lists.help')}</p>
+      <p className="muted small lists-help">{t(empty ? 'lists.helpEmpty' : 'lists.help')}</p>
 
       {(open.kind === 'new' || open.kind === 'rename') && (
         <Dialog

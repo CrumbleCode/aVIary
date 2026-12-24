@@ -89,7 +89,8 @@ export function MyMods({
         </div>
       </header>
 
-      {(mods.length > 0 || importText) && <ModLists importText={importText} onImportShown={onImportShown} />}
+      {/* Always there: a new player with no mods yet must be able to import a shared list. */}
+      <ModLists empty={mods.length === 0} importText={importText} onImportShown={onImportShown} />
 
       {mods.length + data.foreign.length > 0 && (
         <div className="stat-row">
