@@ -136,6 +136,7 @@ fn entry(dir: &Path, m: &M) -> ModEntry {
             })
             .collect(),
         conflicts: vec![],
+        extensions: vec![],
         versions,
         downloads: Some(m.downloads),
         repo_created: Some("2026-11-20T00:00:00Z".into()),

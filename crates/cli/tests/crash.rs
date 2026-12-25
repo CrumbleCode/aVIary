@@ -84,6 +84,7 @@ fn fixture() -> Fixture {
         },
         requires: vec![],
         conflicts: vec![],
+        extensions: vec![],
         versions: vec![ModVersion {
             version: "1.0.0".into(),
             released: String::new(),

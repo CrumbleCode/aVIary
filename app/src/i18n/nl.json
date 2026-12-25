@@ -126,7 +126,8 @@
     "switchVersion": "Naar {{version}} wisselen",
     "enlarge": "Groter tonen",
     "kept": "Je houdt bewust versie {{version}}, dus aVIary biedt {{newest}} niet aan.",
-    "offerUpdates": "Updates weer aanbieden"
+    "offerUpdates": "Updates weer aanbieden",
+    "extensions": "Met uitbreiding: {{names}}. Je kunt die in Mijn mods uitzetten."
   },
   "mymods": {
     "title": "Mijn mods",
@@ -253,7 +254,9 @@
     "updatedOff": "{{mod}} blijft uit. Zet hem aan in Mijn mods als je hem wilt gebruiken.",
     "ownOffForTitle": "De eigen {{file}} van je game staat uit zolang {{host}} aan staat",
     "ownOffForText": "{{host}} heeft een eigen ViceHook, en er kan er maar één in het spel draaien. Wil je de eigen {{file}} van je game weer gebruiken, zet dan {{host}} uit: {{file}} gaat dan vanzelf weer aan.",
-    "hostTitleOwn": "{{host}} heeft een eigen {{helper}}"
+    "hostTitleOwn": "{{host}} heeft een eigen {{helper}}",
+    "extensionsIn": "Mee geïnstalleerd: {{names}}. Je kunt uitbreidingen in Mijn mods uitzetten of verwijderen.",
+    "extensionsFailed": "Kon niet worden gedownload: {{names}}. De mod zelf is geïnstalleerd. Je kunt de uitbreiding zelf installeren via Ontdekken."
   },
   "errors": {
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",

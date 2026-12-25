@@ -227,6 +227,7 @@ ${folders ? `<li>${used.size > 1 ? 'Where those folders are' : used.has('mods') 
     const needs = (m.requires || []).map((r) => link(r.id) + (r.min ? ` ${esc(r.min)} or newer` : '')).join(', ')
     const rows = [
       ['Version', esc(v.version)], ['Released', v.released ? esc(date(v.released)) : ''], ['Builds', esc(builds)], ['Needs', needs],
+      ['Comes with', (m.extensions || []).map(link).join(', ')],
       ["Can't run with", (m.conflicts || []).map(link).join(', ')], ['Keys', esc((m.claims?.hotkeys || []).join(', '))],
       ['Category', esc((m.category || []).map((c) => CATS[c] || c).join(', '))], ['License', esc(m.license)],
     ].filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')

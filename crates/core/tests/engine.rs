@@ -112,6 +112,7 @@ fn entry(
                 })
                 .collect(),
             conflicts: vec![],
+            extensions: vec![],
             versions,
             downloads: None,
             repo_created: None,
@@ -1371,4 +1372,132 @@ fn a_helper_added_from_its_github_link_counts_for_a_list_mod_that_needs_it() {
         "no second copy of camera"
     );
     assert_eq!(state.mods["addon"].requires, ["gh-test-camera/camera"]);
+}
+
+/// A mod with extensions: `homes` needs it, `homes-new` a newer version of it.
+fn with_extensions(w: &mut World) {
+    let mut add = |id: &str, requires: &[&str], versions: &[&str]| {
+        let vs = versions
+            .iter()
+            .map(|v| {
+                let file = format!("{id}-{v}.asi");
+                let z = zip(
+                    &w.root.join("zips").join(format!("{id}-{v}.zip")),
+                    &[(file.as_str(), v.as_bytes())],
+                );
+                version(v, z, &[(file.as_str(), "{mods}/")], &[])
+            })
+            .collect();
+        w.catalog
+            .mods
+            .push(entry(id, ModKind::Mod, &[], requires, vs));
+    };
+    add("inside", &[], &["1.0.0", "2.0.0"]);
+    add("homes", &["inside"], &["1.0.0"]);
+    add("homes-new", &["inside"], &["1.0.0"]);
+    for m in &mut w.catalog.mods {
+        if m.key == "inside" {
+            m.entry.extensions = vec!["homes".into(), "homes-new".into(), "not-there".into()];
+        }
+        if m.key == "homes-new" {
+            m.entry.requires[0].min = Some("2.0.0".into());
+        }
+    }
+}
+
+#[test]
+fn extensions_come_along_and_stay_a_choice() {
+    let mut w = World::new("larpcity");
+    with_extensions(&mut w);
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let on = |w: &World| -> Vec<String> {
+        let s = w.engine.state(t).unwrap();
+        s.mods
+            .values()
+            .filter(|m| m.enabled)
+            .map(|m| m.key.clone())
+            .collect()
+    };
+    // An older version: only the extension that works with it, after the mod itself.
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "inside", Some("1.0.0"))
+        .unwrap();
+    let keys: Vec<_> = plan.steps.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(keys, ["inside", "homes"]);
+    assert!(!plan.steps[1].dependency);
+    assert_eq!(plan.steps[1].extension_of.as_deref(), Some("inside"));
+    let r = w
+        .engine
+        .apply(t, &w.catalog, &plan.steps, &[], &noop)
+        .unwrap();
+    assert_eq!(r.extensions, ["HOMES"]);
+    assert_eq!(on(&w), ["homes", "inside"]);
+
+    // Switched off by the player, it stays off; the update brings the one that was not there yet.
+    w.engine.set_enabled(t, "homes", false, false, &[]).unwrap();
+    let r = w
+        .engine
+        .update(t, &w.catalog, "inside", None, &noop)
+        .unwrap();
+    assert_eq!(r.extensions, ["HOMES-NEW"]);
+    assert_eq!(on(&w), ["homes-new", "inside"]);
+
+    // The mod off and on again: what went off with it comes back, what the player had off does not.
+    w.engine.set_enabled(t, "inside", false, true, &[]).unwrap();
+    assert!(on(&w).is_empty());
+    w.engine.set_enabled(t, "inside", true, false, &[]).unwrap();
+    assert_eq!(on(&w), ["homes-new", "inside"]);
+
+    // Removed on purpose: neither another version nor the same one again brings it back.
+    w.engine.uninstall(t, "homes", false).unwrap();
+    w.engine.uninstall(t, "homes-new", false).unwrap();
+    for v in ["1.0.0", "2.0.0"] {
+        w.engine
+            .update(t, &w.catalog, "inside", Some(v), &noop)
+            .unwrap();
+        assert_eq!(on(&w), ["inside"]);
+    }
+
+    // Everything gone, and installed anew: all of it again.
+    w.engine.uninstall(t, "inside", false).unwrap();
+    w.engine
+        .install(t, &w.catalog, "inside", None, &noop)
+        .unwrap();
+    assert_eq!(on(&w), ["homes", "homes-new", "inside"]);
+}
+
+#[test]
+fn an_extension_never_stops_the_mod() {
+    let mut w = World::new("larpcity");
+    with_extensions(&mut w);
+    // One download is not what the list says; the other one is known not to work here.
+    let build = w.build();
+    for m in &mut w.catalog.mods {
+        if m.key == "homes" {
+            m.entry.versions[0].asset.sha256 = "0".repeat(64);
+        }
+        if m.key == "homes-new" {
+            m.entry.versions[0]
+                .builds
+                .insert(build.id.clone(), aviary_core::model::BuildStatus::Broken);
+        }
+    }
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let r = w
+        .engine
+        .install(t, &w.catalog, "inside", None, &noop)
+        .unwrap();
+    assert_eq!(r.extensions_failed, ["HOMES"]);
+    assert!(r.extensions.is_empty());
+    let s = w.engine.state(t).unwrap();
+    assert!(s.mods.contains_key("inside") && !s.mods.contains_key("homes"));
+    assert!(s.mods["inside"].extensions.is_empty(), "tried again later");
 }

@@ -614,6 +614,7 @@ pub fn github_entry(
         claims: Default::default(),
         requires: vec![],
         conflicts: vec![],
+        extensions: vec![],
         versions,
         downloads: Some(downloads),
         repo_created: r.created_at,

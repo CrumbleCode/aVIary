@@ -237,8 +237,9 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
           plan = await api.planInstall(item.key!)
         }
         if (plan.blocked) continue
+        // Exactly the mods of the list: extensions that are not in it stay out.
         await api.apply(
-          plan.steps,
+          plan.steps.filter((s) => !s.extension_of),
           plan.conflicts.map((c) => c.other_key),
         )
       }

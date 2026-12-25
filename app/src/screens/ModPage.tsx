@@ -70,6 +70,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   const fit = modFit(mod, installed.data?.build_id)
   const blocked = fit.fit === 'impossible' ? t('fit.impossibleHelp', { build }) : null
   const needs = e.requires.map((r) => catalog.data?.mods.find((m) => m.entry.id === r.id)?.entry.name ?? r.id)
+  const extensions = (e.extensions ?? []).flatMap((id) => catalog.data?.mods.find((m) => m.source_id === mod.source_id && m.entry.id === id) ?? [])
   const checked = mod.trust === 'checked' && v?.reviewed
   // Screenshots whose link is dead (a repo taken down or moved) are left out.
   const gallery = e.images.filter((src) => !broken.includes(src))
@@ -110,6 +111,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
             </button>
           </p>
         )}
+        {extensions.length > 0 && <p className="fit-note">{t('mod.extensions', { names: extensions.map((x) => x.entry.name).join(', ') })}</p>}
         <div className="mod-actions">
           {choices.length > 1 && !blocked && (
             <label className="version-pick">

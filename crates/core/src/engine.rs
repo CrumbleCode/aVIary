@@ -90,6 +90,9 @@ pub struct PlannedMod {
     pub dependency: bool,
     pub trust: Trust,
     pub kind: ModKind,
+    /// Key of the mod it adds to, when it comes along with that one (`ModEntry::extensions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_of: Option<String>,
 }
 
 /// Free space kept spare when a large download is checked against the disk.
@@ -191,6 +194,12 @@ pub struct Report {
     /// Such copies switched back on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreign_on: Vec<String>,
+    /// Extensions that were installed along with a mod, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
+    /// Extensions that could not be downloaded; the mod itself is in, and its next update tries again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions_failed: Vec<String>,
 }
 
 /// A program aVIary may start for the user, checked against what was installed.
@@ -331,6 +340,17 @@ impl Engine {
                 &mut plan,
                 &mut visiting,
             )?;
+            if plan.blocked.is_none() {
+                self.plan_extensions(
+                    t,
+                    catalog,
+                    &state,
+                    root,
+                    &stand_ins,
+                    &mut plan,
+                    &mut visiting,
+                );
+            }
             let before = stand_ins.len();
             for s in &plan.steps {
                 let Some(v) = catalog
@@ -667,6 +687,7 @@ impl Engine {
                             dependency: true,
                             trust: dep.trust,
                             kind: dep.entry.kind,
+                            extension_of: None,
                         });
                     }
                 }
@@ -701,8 +722,92 @@ impl Engine {
             dependency,
             trust: cm.trust,
             kind: cm.entry.kind,
+            extension_of: None,
         });
         Ok(())
+    }
+
+    /// Adds the extensions of the mod a plan is for: those it has not had yet. One that does not work on
+    /// this build, needs a newer version or gets in the way of another mod is left out; it never stops
+    /// the mod itself.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_extensions(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        state: &InstallState,
+        root: &CatalogMod,
+        stand_ins: &[StandIn],
+        plan: &mut InstallPlan,
+        visiting: &mut HashSet<String>,
+    ) {
+        let Some(version) = plan
+            .steps
+            .iter()
+            .find(|s| s.key == root.key && matches!(s.action, Action::Install | Action::Update))
+            .map(|s| s.version.clone())
+        else {
+            return;
+        };
+        let had = state.mods.get(&root.key).map(|m| m.extensions.as_slice());
+        for id in &root.entry.extensions {
+            let Some(ext) = catalog.resolve_requirement(&root.source_id, id) else {
+                continue;
+            };
+            if ext.key == root.key
+                || state.mods.contains_key(&ext.key)
+                || had.is_some_and(|h| h.contains(&ext.key))
+            {
+                continue;
+            }
+            let too_old = ext.entry.requires.iter().any(|r| {
+                helper_key(&ext.source_id, &r.id) == root.key
+                    && r.min.as_deref().is_some_and(|min| {
+                        compare_versions(&version, min) == std::cmp::Ordering::Less
+                    })
+            });
+            if too_old {
+                continue;
+            }
+            let mut with = plan.clone();
+            let mut seen = visiting.clone();
+            let known = with.warnings.len();
+            if self
+                .plan_one(
+                    t, catalog, state, ext, None, false, stand_ins, &mut with, &mut seen,
+                )
+                .is_err()
+                || with.blocked.is_some()
+                || with.warnings[known..]
+                    .iter()
+                    .any(|w| matches!(w, PlanWarning::Broken { .. }))
+            {
+                continue;
+            }
+            let in_the_way = with.steps[plan.steps.len()..].iter().any(|s| {
+                catalog.get(&s.key).is_some_and(|cm| {
+                    let targets = claimed_targets(cm, &s.version, state);
+                    state.mods.values().any(|m| {
+                        m.enabled
+                            && (cm.entry.conflicts.contains(&m.id)
+                                || m.claims
+                                    .iter()
+                                    .chain(m.files.iter().map(|f| &f.path))
+                                    .any(|p| targets.contains(&lower(p))))
+                    })
+                })
+            });
+            if in_the_way {
+                continue;
+            }
+            for s in &mut with.steps[plan.steps.len()..] {
+                if s.key == ext.key {
+                    s.extension_of = Some(root.key.clone());
+                }
+            }
+            *plan = with;
+            *visiting = seen;
+        }
     }
 
     // ----- applying -------------------------------------------------------------------------------
@@ -780,6 +885,7 @@ impl Engine {
         }
         // Download and verify everything before touching the build.
         let mut items: BTreeMap<String, (Item, ModVersion)> = BTreeMap::new();
+        let mut failed: Vec<&PlannedMod> = vec![];
         for s in steps
             .iter()
             .filter(|s| matches!(s.action, Action::Install | Action::Update))
@@ -792,11 +898,28 @@ impl Engine {
                 .version(&s.version)
                 .ok_or_else(|| Error::NotFound(format!("{} {}", s.key, s.version)))?
                 .clone();
-            let item = self.fetch_placeable(&s.key, &s.version, &mut v, progress)?;
+            let item = match self.fetch_placeable(&s.key, &s.version, &mut v, progress) {
+                Ok(i) => i,
+                // An extension that does not come in is no reason to leave the mod itself out.
+                Err(_) if s.extension_of.is_some() => {
+                    failed.push(s);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             items.insert(s.key.clone(), (item, v));
         }
 
-        let mut report = Report::default();
+        let mut report = Report {
+            extensions_failed: failed.iter().map(|s| s.name.clone()).collect(),
+            ..Report::default()
+        };
+        let steps: Vec<PlannedMod> = steps
+            .iter()
+            .filter(|s| !failed.iter().any(|f| f.key == s.key))
+            .cloned()
+            .collect();
+        let steps = steps.as_slice();
         // Mods already on a copy of a helper: updated in place, so not news afterwards.
         let hosted_before: HashSet<(String, String)> = state
             .mods
@@ -914,9 +1037,26 @@ impl Engine {
                     // it is off (VISE's own ViceHook runs instead): it comes back on when VISE goes.
                     if let Some(o) = &old {
                         m.extras = o.extras.clone();
+                        m.extensions = o.extensions.clone();
                         if !enabled {
                             m.off_for = o.off_for.clone();
+                            m.off_with = o.off_with.clone();
                         }
+                    }
+                    // Its extensions: those that come along now, and those already there.
+                    for id in &cm.entry.extensions {
+                        let Some(x) = catalog.resolve_requirement(&cm.source_id, id) else {
+                            continue;
+                        };
+                        if !m.extensions.contains(&x.key)
+                            && (state.mods.contains_key(&x.key)
+                                || steps.iter().any(|s| s.key == x.key))
+                        {
+                            m.extensions.push(x.key.clone());
+                        }
+                    }
+                    if s.extension_of.is_some() {
+                        report.extensions.push(m.name.clone());
                     }
                     report
                         .how_to_use
@@ -1011,6 +1151,7 @@ impl Engine {
                     dependency: false,
                     trust: cm.trust,
                     kind: cm.entry.kind,
+                    extension_of: None,
                 });
             } else {
                 stamp.push((m.key.clone(), spec));
@@ -1178,13 +1319,35 @@ impl Engine {
                 report
                     .changed_files
                     .extend(toggle(&mut tx, &roots, &mut dm, false)?);
+                if m.extensions.contains(&d) {
+                    dm.off_with = Some(m.key.clone());
+                }
                 state.mods.insert(d, dm);
             }
         }
         report
             .changed_files
             .extend(toggle(&mut tx, &roots, &mut m, enabled)?);
+        // Its extensions that went off with it come back on with it, as far as nothing is in their way.
+        let extensions = if enabled {
+            m.extensions.clone()
+        } else {
+            vec![]
+        };
         state.mods.insert(key.into(), m);
+        for k in extensions {
+            if let Some(mut x) = state.mods.get(&k).cloned()
+                && !x.enabled
+                && x.off_with.as_deref() == Some(key)
+                && check_enable_conflicts(&state, &x).is_ok()
+            {
+                report
+                    .changed_files
+                    .extend(toggle(&mut tx, &roots, &mut x, true)?);
+                report.done.push(format!("on:{k}"));
+                state.mods.insert(k, x);
+            }
+        }
         settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
         tx.commit(&state)?;
         report
@@ -2009,6 +2172,7 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
     if m.enabled == enable || m.installer.is_some() {
         return Ok(skipped);
     }
+    m.off_with = None;
     if !enable {
         crate::ini::apply(tx, roots, &mut m.ini, false)?;
     }
@@ -2443,6 +2607,7 @@ fn record(
         files,
         claims,
         requires,
+        extensions: vec![],
         keep_on_update: v
             .keep_on_update
             .iter()
@@ -2455,6 +2620,7 @@ fn record(
         ini: vec![],
         extras: vec![],
         off_for: None,
+        off_with: None,
         spec: Some(version_spec(v)),
         provides: v
             .provides

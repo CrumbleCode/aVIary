@@ -156,6 +156,11 @@ pub fn check_entry_sites(
             p.push("a mod cannot require itself".into());
         }
     }
+    for x in &m.extensions {
+        if *x == m.id {
+            p.push("a mod cannot be its own extension".into());
+        }
+    }
     if m.versions.is_empty() {
         p.push("needs at least one version".into());
     }
