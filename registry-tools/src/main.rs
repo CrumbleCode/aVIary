@@ -1042,6 +1042,16 @@ fn validate_cmd(dir: &Path, download: bool, only: &[PathBuf], community: bool) -
         if community && selected {
             p.extend(validate::check_community(m));
         }
+        for x in &m.extensions {
+            match reg.mods.iter().find(|(_, o)| o.id == *x) {
+                None => p.push(format!("extension '{x}' is not in the registry")),
+                // Removing or switching off the mod has to take its extensions along.
+                Some((_, o)) if !o.requires.iter().any(|r| r.id == m.id) => {
+                    p.push(format!("extension '{x}' does not require '{}'", m.id))
+                }
+                _ => {}
+            }
+        }
         for r in &m.requires {
             if !reg.mods.iter().any(|(_, o)| o.id == r.id) {
                 p.push(format!("requires '{}', which is not in the registry", r.id));
@@ -1314,6 +1324,7 @@ fn draft(
         },
         requires: vec![],
         conflicts: vec![],
+        extensions: vec![],
         versions: vec![ModVersion {
             version,
             released,

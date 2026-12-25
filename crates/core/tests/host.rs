@@ -109,6 +109,7 @@ fn entry(
                 })
                 .collect(),
             conflicts: vec![],
+            extensions: vec![],
             versions,
             downloads: None,
             repo_created: None,

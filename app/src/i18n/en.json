@@ -126,7 +126,8 @@
     "switchVersion": "Switch to {{version}}",
     "enlarge": "Show larger",
     "kept": "You keep version {{version}} on purpose, so aVIary does not offer {{newest}}.",
-    "offerUpdates": "Offer updates again"
+    "offerUpdates": "Offer updates again",
+    "extensions": "Comes with an extension: {{names}}. You can switch it off in My mods."
   },
   "mymods": {
     "title": "My mods",
@@ -253,7 +254,9 @@
     "updatedOff": "{{mod}} stays off. Switch it on in My mods when you want to use it.",
     "ownOffForTitle": "Your game's own {{file}} is off while {{host}} is on",
     "ownOffForText": "{{host}} has its own ViceHook, and only one can run in the game. To use your game's own {{file}} again, switch {{host}} off: {{file}} then comes back on by itself.",
-    "hostTitleOwn": "{{host}} brings its own {{helper}}"
+    "hostTitleOwn": "{{host}} brings its own {{helper}}",
+    "extensionsIn": "Installed along with it: {{names}}. You can switch extensions off or remove them in My mods.",
+    "extensionsFailed": "Could not be downloaded: {{names}}. The mod itself is installed. You can install the extension from Discover."
   },
   "errors": {
     "game_running": "Your game is still open. Close it first, then we'll continue.",

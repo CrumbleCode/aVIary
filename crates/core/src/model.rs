@@ -125,6 +125,10 @@ pub struct ModEntry {
     pub requires: Vec<Requirement>,
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// Ids of mods that add to this one (more interiors). They are installed along with it, each as a mod
+    /// of its own that can be switched off or removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
     pub versions: Vec<ModVersion>,
     /// Filled in by CI when building the index: total GitHub downloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]

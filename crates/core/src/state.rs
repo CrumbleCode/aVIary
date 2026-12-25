@@ -48,6 +48,10 @@ pub struct InstalledMod {
     /// Keys of mods this one needs.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Keys of its extensions that were installed along with it. One that is gone was removed on purpose,
+    /// so an update does not bring it back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
     #[serde(default)]
     pub keep_on_update: Vec<TokenPath>,
     pub installed_at: String,
@@ -76,6 +80,10 @@ pub struct InstalledMod {
     /// back on once that copy is gone. Any other switch clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_for: Option<String>,
+    /// Set on an extension that went off because the mod it adds to was switched off: it comes back on
+    /// with that mod. Any other switch clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_with: Option<String>,
     /// Fingerprint of the list entry's rules for this version when it was placed. When the list changes
     /// them for the same version, aVIary places it again. Missing in records from before 0.1.7.
     #[serde(default, skip_serializing_if = "Option::is_none")]

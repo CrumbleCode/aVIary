@@ -45,6 +45,8 @@ export interface ModEntry {
   claims: { files: string[]; hotkeys: string[] }
   requires: { id: string; min?: string }[]
   conflicts: string[]
+  /** Mods that add to this one; they are installed along with it. */
+  extensions?: string[]
   versions: ModVersion[]
   downloads?: number
   repo_created?: string
@@ -219,6 +221,8 @@ export interface PlannedMod {
   version: string
   action: Action
   dependency: boolean
+  /** The mod it comes along with, as an extension. */
+  extension_of?: string
   trust: Trust
   kind: 'mod' | 'framework'
 }
@@ -254,6 +258,9 @@ export interface Report {
   foreign_off?: string[]
   /** Such copies switched back on. */
   foreign_on?: string[]
+  /** Extensions that came along with a mod, by name, and those that could not be downloaded. */
+  extensions?: string[]
+  extensions_failed?: string[]
 }
 
 export interface SourceView {
