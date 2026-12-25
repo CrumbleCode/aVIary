@@ -200,7 +200,7 @@ function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed
   const status = modStatus(mod, installed)
   const off = unavailable(modFit(mod, installed?.build_id))
   return (
-    <article className={off ? 'card unavailable' : 'card'}>
+    <article className={off ? 'card unavailable' : 'card'} data-mod-key={mod.key}>
       <button type="button" className="card-open" onClick={onOpen} aria-label={mod.entry.name} tabIndex={-1}>
         <ModImage entry={mod.entry} className="card-img" lazy />
       </button>

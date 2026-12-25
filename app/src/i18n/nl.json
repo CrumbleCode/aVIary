@@ -82,6 +82,11 @@
     "refresh": "Vernieuwen",
     "refreshHelp": "Haal de nieuwste lijst met mods op"
   },
+  "discoverTabs": {
+    "tabs": "Open tabbladen",
+    "browse": "Ontdekken",
+    "close": "{{name}} sluiten"
+  },
   "categories": {
     "all": "Alles",
     "gameplay": "Gameplay",

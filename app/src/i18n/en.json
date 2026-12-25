@@ -82,6 +82,11 @@
     "refresh": "Refresh",
     "refreshHelp": "Get the newest list of mods"
   },
+  "discoverTabs": {
+    "tabs": "Open tabs",
+    "browse": "Browse",
+    "close": "Close {{name}}"
+  },
   "categories": {
     "all": "All",
     "gameplay": "Gameplay",

@@ -32,6 +32,9 @@ jobs:
           npm ci
           npm run lint
           npm run build
+      - name: Test frontend logic
+        working-directory: app
+        run: npm test
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

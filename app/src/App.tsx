@@ -14,14 +14,22 @@ import { listen } from '@tauri-apps/api/event'
 import { parseLink } from './links'
 import { keys, modStatus, useBoot, useCatalog, useInstalled } from './hooks/data'
 import { resolveLanguage, setLanguage } from './i18n'
-import { Discover } from './screens/Discover'
+import {
+  activateBrowse,
+  activateTab,
+  closeTab,
+  initialDiscoverSession,
+  openModTab,
+  type DiscoverSession,
+} from './discoverTabs'
+import { DiscoverWorkspace } from './screens/DiscoverWorkspace'
 import { ModPage } from './screens/ModPage'
 import { MyMods } from './screens/MyMods'
 import { Settings } from './screens/Settings'
 import { Wizard } from './screens/Wizard'
 
 type Tab = 'discover' | 'mymods' | 'settings'
-type View = { name: Tab } | { name: 'mod'; key: string; from: 'discover' | 'mymods' } | { name: 'addgame' }
+type View = { name: Tab } | { name: 'mod'; key: string } | { name: 'addgame' }
 
 export default function App() {
   const { t } = useTranslation()
@@ -60,6 +68,7 @@ function Shell() {
   const qc = useQueryClient()
   const flow = useFlow()
   const [view, setView] = useState<View>({ name: 'discover' })
+  const [discover, setDiscover] = useState<DiscoverSession>(initialDiscoverSession)
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [importText, setImportText] = useState<string | null>(null)
@@ -70,8 +79,10 @@ function Shell() {
       for (const raw of links) {
         const l = parseLink(raw)
         if (!l) setNotice(t('links.bad'))
-        else if (l.kind === 'mod') setView({ name: 'mod', key: l.id, from: 'discover' })
-        else {
+        else if (l.kind === 'mod') {
+          setDiscover((s) => openModTab(s, l.id))
+          setView({ name: 'discover' })
+        } else {
           setImportText(l.text)
           setView({ name: 'mymods' })
         }
@@ -83,7 +94,7 @@ function Shell() {
   }, [t])
 
   const nav = (name: Tab) => setView({ name })
-  const tab = view.name === 'mod' ? view.from : view.name
+  const tab = view.name === 'mod' ? 'mymods' : view.name
   const mods = Object.values(installed.data?.state.mods ?? {})
   const catalog = useCatalog(!!installed.data)
   const updates = (catalog.data?.mods ?? []).filter((m) => modStatus(m, installed.data) === 'update').length
@@ -121,7 +132,8 @@ function Shell() {
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)
-          if (view.name !== 'discover') setView({ name: 'discover' })
+          setDiscover((s) => activateBrowse(s))
+          setView({ name: 'discover' })
         }}
       />
     </label>
@@ -203,19 +215,27 @@ function Shell() {
           </div>
         </nav>
         <main className="content">
-          {view.name === 'discover' && (
-            <Discover query={query} onOpen={(key) => setView({ name: 'mod', key, from: 'discover' })} />
-          )}
+          <DiscoverWorkspace
+            session={discover}
+            query={query}
+            visible={view.name === 'discover'}
+            onOpen={(key) => {
+              setDiscover((s) => openModTab(s, key))
+              setView({ name: 'discover' })
+            }}
+            onActivate={(id) => setDiscover((s) => activateTab(s, id))}
+            onClose={(id) => setDiscover((s) => closeTab(s, id))}
+          />
           {view.name === 'mymods' && (
             <MyMods
-              onOpen={(key) => setView({ name: 'mod', key, from: 'mymods' })}
+              onOpen={(key) => setView({ name: 'mod', key })}
               onChooseAgain={() => setView({ name: 'addgame' })}
               onDiscover={() => nav('discover')}
               importText={importText}
               onImportShown={() => setImportText(null)}
             />
           )}
-          {view.name === 'mod' && <ModPage key={view.key} modKey={view.key} onBack={() => nav(view.from)} />}
+          {view.name === 'mod' && <ModPage key={view.key} modKey={view.key} onBack={() => nav('mymods')} />}
           {view.name === 'settings' && <Settings boot={boot} onAddGame={() => setView({ name: 'addgame' })} />}
         </main>
       </div>

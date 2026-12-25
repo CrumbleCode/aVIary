@@ -393,3 +393,17 @@ code.block { display: block; margin-top: 4px; word-break: break-all; }
 .gallery-item:hover img { transform: scale(1.03); }
 .lightbox { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 40px; background: rgba(0, 0, 0, 0.85); cursor: zoom-out; outline: none; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--radius-sm); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
+
+/* ---------- Discover tabs ---------- */
+.discover-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg-raised); }
+.discover-workspace[hidden], .discover-panel[hidden] { display: none; }
+.discover-tabs { display: flex; align-items: stretch; gap: 4px; padding: 6px 10px 0; overflow-x: auto; flex: none; background: var(--bg); border-bottom: 1px solid var(--border); }
+.discover-tab-item { display: inline-flex; align-items: center; min-width: 0; max-width: 240px; border: 1px solid transparent; border-bottom: none; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--text-2); }
+.discover-tab-item.on { background: var(--bg-raised); border-color: var(--border); color: var(--text); }
+.discover-tab { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 10px; border: none; background: none; color: inherit; font-size: 13px; font-weight: 600; }
+.discover-tab:hover { color: var(--text); }
+.discover-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-tab-close { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; border: none; border-radius: var(--radius-xs); background: none; color: var(--text-3); flex: none; }
+.discover-tab-close:hover { background: var(--surface-2); color: var(--text); }
+.discover-panels { position: relative; flex: 1; min-height: 0; }
+.discover-panel { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; }
