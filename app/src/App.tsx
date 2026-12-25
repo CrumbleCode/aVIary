@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff } from 'lucide-react'
+import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff } from 'lucide-react'
 import { api, toUiError } from './api'
 import { Loading } from './components/Visuals'
 import { ErrorBox } from './components/ErrorBox'
@@ -16,11 +16,12 @@ import { keys, modStatus, useBoot, useCatalog, useInstalled } from './hooks/data
 import { resolveLanguage, setLanguage } from './i18n'
 import { Discover } from './screens/Discover'
 import { ModPage } from './screens/ModPage'
+import { ModGuides } from './screens/ModGuides'
 import { MyMods } from './screens/MyMods'
 import { Settings } from './screens/Settings'
 import { Wizard } from './screens/Wizard'
 
-type Tab = 'discover' | 'mymods' | 'settings'
+type Tab = 'discover' | 'mymods' | 'guides' | 'settings'
 type View = { name: Tab } | { name: 'mod'; key: string; from: 'discover' | 'mymods' } | { name: 'addgame' }
 
 export default function App() {
@@ -146,6 +147,7 @@ function Shell() {
   const items: { id: Tab; icon: typeof Compass; count?: number; updates?: number }[] = [
     { id: 'discover', icon: Compass },
     { id: 'mymods', icon: Layers, count: mods.length || undefined, updates: updates || undefined },
+    { id: 'guides', icon: BookOpen },
     { id: 'settings', icon: SettingsIcon },
   ]
 
@@ -216,6 +218,7 @@ function Shell() {
             />
           )}
           {view.name === 'mod' && <ModPage key={view.key} modKey={view.key} onBack={() => nav(view.from)} />}
+          {view.name === 'guides' && <ModGuides />}
           {view.name === 'settings' && <Settings boot={boot} onAddGame={() => setView({ name: 'addgame' })} />}
         </main>
       </div>

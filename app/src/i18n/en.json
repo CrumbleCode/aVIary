@@ -6,6 +6,7 @@
   "nav": {
     "discover": "Discover",
     "mymods": "My mods",
+    "guides": "Guides",
     "settings": "Settings",
     "play": "Play",
     "playWithoutMods": "Play without mods",
@@ -155,6 +156,14 @@
     "kept": "version kept",
     "runsOn": "runs on {{host}}",
     "offFor": "off while {{host}} is on"
+  },
+  "guides": {
+    "title": "How to use your mods",
+    "intro": "Every mod you installed, with the explanation you saw when you switched it on. This page works offline.",
+    "version": "Version {{version}}",
+    "off": "Switched off",
+    "noInstructions": "No usage instructions supplied.",
+    "empty": "No mods installed yet. Install one from Discover and its usage instructions appear here."
   },
   "settings": {
     "title": "Settings",

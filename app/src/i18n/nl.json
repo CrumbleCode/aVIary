@@ -6,6 +6,7 @@
   "nav": {
     "discover": "Ontdekken",
     "mymods": "Mijn mods",
+    "guides": "Handleidingen",
     "settings": "Instellingen",
     "play": "Spelen",
     "playWithoutMods": "Spelen zonder mods",
@@ -155,6 +156,14 @@
     "kept": "versie vastgehouden",
     "runsOn": "draait op {{host}}",
     "offFor": "uit zolang {{host}} aan staat"
+  },
+  "guides": {
+    "title": "Hoe gebruik je je mods",
+    "intro": "Elke mod die je installeerde, met de uitleg die je zag toen je hem aanzette. Deze pagina werkt ook offline.",
+    "version": "Versie {{version}}",
+    "off": "Uitgezet",
+    "noInstructions": "Geen gebruiksaanwijzing meegeleverd.",
+    "empty": "Nog geen mods geïnstalleerd. Installeer er een bij Ontdekken en de gebruiksaanwijzing verschijnt hier."
   },
   "settings": {
     "title": "Instellingen",
