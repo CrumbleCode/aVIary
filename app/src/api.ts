@@ -341,6 +341,92 @@ export const api = {
   storage: () => invoke<{ library_bytes: number }>('storage'),
   cleanUp: () => invoke<{ library_bytes: number }>('clean_up'),
   diagnostics: () => invoke<string>('diagnostics'),
+  commentsSession: () => invoke<SessionInfo>('comments_session'),
+  commentsSignUp: (email: string, username: string, password: string) =>
+    invoke<SignUpResult>('comments_sign_up', { email, username, password }),
+  commentsSignIn: (identifier: string, password: string) =>
+    invoke<SessionInfo>('comments_sign_in', { identifier, password }),
+  commentsSignOut: () => invoke<void>('comments_sign_out'),
+  commentsTotpEnrollStart: () => invoke<TotpEnroll>('comments_totp_enroll_start'),
+  commentsTotpEnrollVerify: (factorId: string, code: string) =>
+    invoke<SessionInfo>('comments_totp_enroll_verify', { factorId, code }),
+  commentsTotpChallengeVerify: (factorId: string, code: string) =>
+    invoke<SessionInfo>('comments_totp_challenge_verify', { factorId, code }),
+  commentsList: (topic: string, before: CommentCursor | null = null, limit: number | null = null) =>
+    invoke<CommentPage>('comments_list', { topic, before, limit }),
+  commentsAdd: (topic: string, body: string) => invoke<Comment>('comments_add', { topic, body }),
+  commentsEdit: (id: string, body: string) => invoke<Comment>('comments_edit', { id, body }),
+  commentsDelete: (id: string) => invoke<void>('comments_delete', { id }),
+  commentsReport: (id: string, reason: CommentReportReason, note: string | null = null) =>
+    invoke<void>('comments_report', { id, reason, note }),
+}
+
+// Comments: mirrored Rust shapes (aviary-core comments.rs) and topic-key helpers (comments.ts).
+export type { ModTopicSource } from './comments'
+export {
+  MAX_BODY_CHARS,
+  MAX_REPORT_NOTE_CHARS,
+  PAGE_DEFAULT,
+  PAGE_MAX,
+  cursorForLast,
+  encodeSegment,
+  githubTopicKey,
+  normalizeBody,
+  normalizeTopic,
+  officialTopicKey,
+  registryTopicKey,
+  topicKeyFor,
+  validateEmail,
+  validatePassword,
+  validateReport,
+  validateUsername,
+} from './comments'
+
+export type CommentReportReason = 'spam' | 'abuse' | 'off_topic' | 'other'
+
+export interface CommentCursor {
+  created_at: string
+  id: string
+}
+
+export interface Comment {
+  id: string
+  topic: string
+  author_id: string
+  author_username: string
+  body: string
+  created_at: string
+  edited_at: string | null
+}
+
+export interface CommentPage {
+  comments: Comment[]
+  next_cursor: CommentCursor | null
+}
+
+export interface Profile {
+  user_id: string
+  username: string
+  created_at?: string | null
+}
+
+export interface SessionInfo {
+  configured: boolean
+  signed_in: boolean
+  profile: Profile | null
+  totp_enabled: boolean
+}
+
+export interface SignUpResult {
+  needs_email_confirmation: boolean
+  session: SessionInfo
+}
+
+export interface TotpEnroll {
+  factor_id: string
+  secret: string
+  uri: string
+  qr_code: string
 }
 
 /** Text in the current language, falling back to English. */

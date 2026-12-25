@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+mod comments;
+
 /// Error shape the UI understands.
 #[derive(Debug, Serialize)]
 pub struct UiError {
@@ -1159,6 +1161,18 @@ pub fn run() {
             storage,
             clean_up,
             diagnostics,
+            comments::comments_session,
+            comments::comments_sign_up,
+            comments::comments_sign_in,
+            comments::comments_sign_out,
+            comments::comments_totp_enroll_start,
+            comments::comments_totp_enroll_verify,
+            comments::comments_totp_challenge_verify,
+            comments::comments_list,
+            comments::comments_add,
+            comments::comments_edit,
+            comments::comments_delete,
+            comments::comments_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running aVIary");
