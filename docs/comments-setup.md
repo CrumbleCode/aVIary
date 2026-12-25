@@ -58,8 +58,10 @@ Authentication -> Providers -> Email: keep Email enabled. Password sign-up and s
 - **Password minimum length**: 8 (matches the app's validation); GoTrue enforces its own minimum too.
 - **Username sign-in**: GoTrue only signs in by email/phone. The `comments-signin` Edge Function
   resolves the username to an email server-side with the service-role-only function
-  `public.login_email(text)` and forwards email + password to GoTrue, returning only tokens. The
-  email is never returned to the app.
+  `public.login_email(text)` and passes email + password to GoTrue, then returns only an allowlisted
+  five-field token response (`access_token`, `refresh_token`, `token_type`, `expires_in`,
+  `expires_at`); the GoTrue `user` object and the email are never returned to the app. Error
+  responses are sanitized to fixed shapes before they reach the app.
 - **TOTP (optional)**: Authentication -> Multi-Factor Auth -> enable TOTP. Users enroll from the app
   (`comments_totp_enroll_start` / `comments_totp_enroll_verify`), and after a later sign-in can verify
   a challenge (`comments_totp_challenge_verify`). Posting does not require a verified factor.
@@ -72,8 +74,13 @@ supabase functions deploy comments-signin --no-verify-jwt --project-ref <project
 
 `--no-verify-jwt` is required because the caller has not signed in yet. The function uses the
 automatic Supabase function secrets (`SUPABASE_URL`, `SUPABASE_ANON_KEY`,
-`SUPABASE_SERVICE_ROLE_KEY`); do not add them to the desktop build. It enforces input validation and
-forwards GoTrue's response, so GoTrue's password rate limits still apply.
+`SUPABASE_SERVICE_ROLE_KEY`); do not add them to the desktop build. It validates the username
+format and password length, reconstructs the GoTrue token response from a field allowlist (dropping
+the `user` object and email), and sanitizes every error response. Unknown-username attempts consume
+a dummy GoTrue password grant, so they cost and rate-limit like wrong passwords for real accounts.
+A best-effort per-isolate limiter keyed on the platform `cf-connecting-ip` header (never
+client-supplied `x-forwarded-for` chains) evicts expired/oldest entries at a fixed map cap; it is
+per isolate and not durable, so GoTrue's password rate limits remain authoritative.
 
 ## 4. Configure the app
 

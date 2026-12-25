@@ -49,8 +49,9 @@ create table public.comments (
     topic text not null check (
         char_length(topic) <= 512
         and topic !~ '(^|/)\.\.?(/|$)'
-        and topic !~* '%2e'
         and regexp_replace(topic, '%[0-9A-F]{2}', '', 'g') !~ '%'
+        -- Canonical encoding: reject uppercase triplets for unreserved bytes (A-Z, a-z, 0-9, -, ., _, ~).
+        and topic !~ '%(2D|2E|3[0-9]|4[1-9A-F]|5[0-9A]|5F|6[1-9A-F]|7[0-9A]|7E)'
         and (
             topic ~ '^v1/official/([A-Za-z0-9._~-]|%[0-9A-F]{2})+$'
             or topic ~ '^v1/(registry|github)/([A-Za-z0-9._~-]|%[0-9A-F]{2})+/([A-Za-z0-9._~-]|%[0-9A-F]{2})+$'
@@ -345,7 +346,8 @@ from anon, authenticated;
 revoke delete on table public.comments from anon, authenticated;
 alter default privileges in schema public revoke delete on tables from anon, authenticated;
 
-grant select on public.profiles to anon, authenticated;
+-- profiles: only the public columns, never a table-wide SELECT grant.
+grant select (user_id, username, created_at) on public.profiles to anon, authenticated;
 
 grant select on public.comments to anon, authenticated;
 grant insert (topic, body) on public.comments to authenticated;

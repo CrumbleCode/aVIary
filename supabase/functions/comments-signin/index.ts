@@ -8,8 +8,11 @@
 //
 // Security notes:
 //   * The username is validated with the same pattern as the profiles table before any lookup.
-//   * An unknown username runs the same cost as a wrong password: a dummy GoTrue password grant
-//     plus a local PBKDF2 derivation, and returns the same fixed 400 invalid_credentials body.
+//   * An unknown username runs a single dummy GoTrue password grant with a fixed dummy email and
+//     returns the same fixed 400 invalid_credentials body. Assumption: GoTrue's own password grant
+//     makes an unknown email cost about the same as a wrong password for a real account (upstream
+//     Supabase Auth mitigates timing-based user enumeration in the password grant). Avoids stacking
+//     a local PBKDF2 cost on top, which overcompensated. GoTrue also rate-limits both paths alike.
 //   * The token response is reconstructed from an allowlist (no `user` object, no email/metadata).
 //   * Function-level rate limiting below is best-effort per isolate only; GoTrue's built-in
 //     password/rate limits stay authoritative. Add Supabase CAPTCHA or a shared store if abused.
@@ -37,16 +40,34 @@ const INVALID_CREDENTIALS = {
 // own password attempt limits remain the real control.
 const WINDOW_MS = 60_000
 const MAX_ATTEMPTS = 30
+const MAX_KEYS = 4096
 const attempts = new Map<string, { count: number; resetAt: number }>()
 
+// Cloudflare sets `cf-connecting-ip` on requests reaching Supabase Edge Functions. It is the only
+// IP header we trust; `x-forwarded-for` chains can be client-supplied and are ignored. Missing or
+// malformed values share the `unknown` bucket.
+function clientIp(req: Request): string {
+  const raw = req.headers.get('cf-connecting-ip')?.trim() ?? ''
+  return /^[0-9a-fA-F:.]{2,64}$/.test(raw) ? raw.toLowerCase() : 'unknown'
+}
+
 function allowRequest(key: string, now = Date.now()): boolean {
-  if (attempts.size > 5000) {
-    for (const [k, v] of attempts) {
-      if (v.resetAt <= now) attempts.delete(k)
+  if (!attempts.has(key)) {
+    // Hard cap: evict expired entries first, then the oldest insertion(s) if still full.
+    if (attempts.size >= MAX_KEYS) {
+      for (const [k, v] of attempts) {
+        if (v.resetAt <= now) attempts.delete(k)
+      }
+    }
+    while (attempts.size >= MAX_KEYS) {
+      const oldest = attempts.keys().next().value
+      if (oldest === undefined) break
+      attempts.delete(oldest)
     }
   }
   const entry = attempts.get(key)
   if (!entry || entry.resetAt <= now) {
+    attempts.delete(key)
     attempts.set(key, { count: 1, resetAt: now + WINDOW_MS })
     return true
   }
@@ -82,32 +103,6 @@ async function passwordGrant(email: string, password: string): Promise<Response>
     },
     body: JSON.stringify({ email, password }),
   })
-}
-
-/** Extra work on the unknown-user path so it costs roughly as much as a wrong-password check. */
-async function equalizeTiming(password: string): Promise<void> {
-  try {
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(password),
-      'PBKDF2',
-      false,
-      ['deriveBits'],
-    )
-    await crypto.subtle.deriveBits(
-      {
-        name: 'PBKDF2',
-        salt: encoder.encode('aviary-comments-signin-dummy'),
-        iterations: 100_000,
-        hash: 'SHA-256',
-      },
-      key,
-      256,
-    )
-  } catch {
-    // Timing noise only; never fail the request because of it.
-  }
 }
 
 function isInvalidCredentials(body: Record<string, unknown>): boolean {
@@ -176,8 +171,7 @@ Deno.serve(async (req) => {
     return json({ error: 'server_not_configured', message: 'function secrets are missing' }, 500)
   }
 
-  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? ''
-  const clientKey = forwarded || req.headers.get('cf-connecting-ip') || 'unknown'
+  const clientKey = clientIp(req)
   if (!allowRequest(clientKey)) {
     return json({ error: 'rate_limited', message: 'too many requests' }, 429)
   }
@@ -193,6 +187,9 @@ Deno.serve(async (req) => {
   }
   if (!username || !password) {
     return json({ error: 'validation_failed', message: 'username and password are required' }, 400)
+  }
+  if ([...password].length > 256) {
+    return json({ error: 'validation_failed', message: 'invalid password' }, 400)
   }
   if (!USERNAME_RE.test(username)) {
     return json({ error: 'validation_failed', message: 'invalid username' }, 400)
@@ -224,8 +221,7 @@ Deno.serve(async (req) => {
   }
 
   if (!email) {
-    // Same status/body and roughly the same work as a wrong password for a real account.
-    await equalizeTiming(password)
+    // One dummy grant: same endpoint cost and rate limiting as a wrong password for a real account.
     const dummy = await passwordGrant(DUMMY_EMAIL, password).catch(() => null)
     if (dummy && dummy.status === 429) {
       return json({ error: 'rate_limited', message: 'too many requests' }, 429)
