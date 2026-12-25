@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Compass, RotateCcw, X } from 'lucide-react'
@@ -111,8 +112,19 @@ export function DiscoverWorkspace({ session, query, visible, onOpen, onActivate,
         setMenu(null)
       }
     }
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget as Node | null
+      if (next && !element.contains(next)) {
+        focusAfterMenu.current = null
+        setMenu(null)
+      }
+    }
     document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
+    element.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      element.removeEventListener('focusout', onFocusOut)
+    }
   }, [menu])
 
   useEffect(() => {
@@ -156,6 +168,11 @@ export function DiscoverWorkspace({ session, query, visible, onOpen, onActivate,
 
   const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
+      event.preventDefault()
+      dismissMenu()
+      return
+    }
+    if (event.key === 'Tab') {
       event.preventDefault()
       dismissMenu()
       return
@@ -234,9 +251,10 @@ export function DiscoverWorkspace({ session, query, visible, onOpen, onActivate,
           </div>
         ))}
       </div>
-      {menu && (
-        <div
-          ref={menuRef}
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
           id={menuId}
           className="menu discover-tab-menu"
           role="menu"
@@ -268,7 +286,8 @@ export function DiscoverWorkspace({ session, query, visible, onOpen, onActivate,
               ))
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       <div className="discover-panels">
         {session.tabs.map((tab) => (

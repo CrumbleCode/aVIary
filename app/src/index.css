@@ -406,7 +406,7 @@ code.block { display: block; margin-top: 4px; word-break: break-all; }
 .discover-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discover-tab-close { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin-right: 2px; padding: 0; border: none; border-radius: var(--radius-xs); background: none; color: var(--text-3); }
 .discover-tab-close:hover { background: var(--surface-2); color: var(--text); }
-.discover-tab-menu { right: auto; z-index: 80; width: max-content; min-width: min(240px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.discover-tab-menu { position: fixed; right: auto; z-index: 80; width: max-content; min-width: min(240px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .discover-tab-menu button { min-height: 44px; width: 100%; }
 .discover-tab-menu button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discover-tab-menu-heading { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; color: var(--text-3); font-size: 12px; font-weight: 650; }
