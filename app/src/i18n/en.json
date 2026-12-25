@@ -347,7 +347,7 @@
       "not_found": "Not found",
       "not_switchable": "Own installer"
     },
-    "shareLinkText": "Or share it as a link: clicking it opens the list in aVIary.",
+    "shareLinkText": "Or share it as a short link: clicking it opens the list in aVIary. The link installs the newest version of each mod; the line above remembers your versions.",
     "copyLink": "Copy link"
   },
   "links": {

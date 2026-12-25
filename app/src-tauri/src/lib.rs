@@ -461,7 +461,7 @@ async fn uninstall(app: AppState<'_>, key: String, cascade: bool) -> Res<Report>
 
 // ----- mod lists -----------------------------------------------------------------------------------
 
-use aviary_core::lists::{ImportPreview, ListsView};
+use aviary_core::lists::{ImportPreview, ListsView, SharedCodes};
 
 /// Runs `f` with the engine and the active install.
 fn with_target<T: Send + 'static>(
@@ -513,9 +513,9 @@ async fn switch_list(app: AppState<'_>, name: String) -> Res<Report> {
     blocking(move || with_target(&app, |s, t| s.engine.switch_list(t, &name))).await
 }
 
-/// A list as one line of text to share.
+/// A list to share: one line of text, and the short code for a link.
 #[tauri::command]
-async fn export_list(app: AppState<'_>, name: String) -> Res<String> {
+async fn export_list(app: AppState<'_>, name: String) -> Res<SharedCodes> {
     let app = app.inner().clone();
     blocking(move || {
         let cat = catalog_for(&app, false);
@@ -536,7 +536,10 @@ async fn export_list(app: AppState<'_>, name: String) -> Res<String> {
                 &state,
                 &build,
             );
-            Ok(aviary_core::lists::encode(&shared))
+            Ok(SharedCodes {
+                code: aviary_core::lists::encode(&shared),
+                short: aviary_core::lists::encode_short(&shared),
+            })
         })
     })
     .await

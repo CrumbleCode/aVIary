@@ -331,6 +331,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "ed25519-dalek",
+ "flate2",
  "globset",
  "hex",
  "rand",

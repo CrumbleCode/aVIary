@@ -347,7 +347,7 @@
       "not_found": "Niet gevonden",
       "not_switchable": "Eigen installer"
     },
-    "shareLinkText": "Of deel hem als link: wie erop klikt, opent de lijst in aVIary.",
+    "shareLinkText": "Of deel hem als korte link: wie erop klikt, opent de lijst in aVIary. De link neemt van elke mod de nieuwste versie; de regel hierboven onthoudt jouw versies.",
     "copyLink": "Link kopiëren"
   },
   "links": {

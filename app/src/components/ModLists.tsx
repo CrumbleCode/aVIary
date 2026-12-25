@@ -13,7 +13,7 @@ type Open =
   | { kind: 'none' }
   | { kind: 'new' }
   | { kind: 'rename'; name: string }
-  | { kind: 'share'; name: string; code: string }
+  | { kind: 'share'; name: string; code: string; short: string }
   | { kind: 'import' }
 
 const sourceLabel = (s: SharedSource) =>
@@ -82,7 +82,7 @@ export function ModLists({
               onClick={() =>
                 void api
                   .exportList(active)
-                  .then((code) => setOpen({ kind: 'share', name: active, code }))
+                  .then((codes) => setOpen({ kind: 'share', name: active, ...codes }))
                   .catch((e) => flow.run('', () => Promise.reject(e)))
               }
             >
@@ -174,8 +174,8 @@ export function ModLists({
           <textarea className="search wide code" readOnly rows={4} value={open.code} onFocus={(e) => e.currentTarget.select()} />
           <p className="muted small">{t('lists.shareLinkText')}</p>
           <div className="row">
-            <input className="search wide" readOnly value={listLink(open.code)} onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className="btn-secondary small" onClick={() => void navigator.clipboard.writeText(listLink(open.code))}>
+            <input className="search wide" readOnly value={listLink(open.short)} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn-secondary small" onClick={() => void navigator.clipboard.writeText(listLink(open.short))}>
               <Copy size={15} />
               {t('lists.copyLink')}
             </button>
