@@ -730,6 +730,7 @@ impl Engine {
     /// Adds the extensions of the mod a plan is for: those it has not had yet. One that does not work on
     /// this build, needs a newer version or gets in the way of another mod is left out; it never stops
     /// the mod itself.
+    #[allow(clippy::too_many_arguments)]
     fn plan_extensions(
         &self,
         t: Target,
