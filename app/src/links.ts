@@ -21,4 +21,5 @@ export function parseLink(raw: string): AppLink | null {
 export const LINK_PAGE = 'https://aviary.at/open/'
 
 export const modLink = (id: string) => `${LINK_PAGE}?mod=${encodeURIComponent(id)}`
-export const listLink = (code: string) => `${LINK_PAGE}?list=${encodeURIComponent(code.replace(/^AVIARY-LIST:/, ''))}`
+/** Takes the short code: the long one makes links that browsers and Discord cut off. */
+export const listLink = (short: string) => `${LINK_PAGE}?list=${encodeURIComponent(short)}`

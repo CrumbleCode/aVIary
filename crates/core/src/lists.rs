@@ -2,6 +2,8 @@
 //! playthrough). A list can be shared as one line of text and imported again; import works out
 //! which mods are already there, which can be installed and which need a source the player lacks.
 
+use std::io::{Read as _, Write as _};
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,13 @@ use crate::state::InstallState;
 pub const DEFAULT_LIST: &str = "Default";
 /// What a shared list starts with, so a pasted line is recognised.
 pub const CODE_PREFIX: &str = "AVIARY-LIST:";
+/// How every long code starts after the prefix (`{"aviary_modlist":`), so a line that lost its prefix
+/// on the way is still recognised.
+const LONG_START: &str = "eyJhdmlhcnlfbW9kbGlzdCI6";
+/// What a short code starts with; the digit is the format. Long codes start with `e`.
+const SHORT_PREFIX: &str = "z2";
+/// Far more than 500 mods need; stops a tiny link from unpacking into gigabytes.
+const SHORT_MAX: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ModList {
@@ -63,6 +72,30 @@ pub struct SharedList {
     #[serde(default)]
     pub build: String,
     pub mods: Vec<SharedMod>,
+}
+
+/// The short form for links: official mods by id alone, as the player's own mod list knows the rest.
+/// Browsers and Discord cut off links around 2000 characters, which the long form passes at 17 mods.
+#[derive(Serialize, Deserialize)]
+struct ShortList {
+    n: String,
+    #[serde(default)]
+    b: String,
+    /// Ids of official mods.
+    #[serde(default)]
+    o: Vec<String>,
+    /// Mods from other sources, in full.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    x: Vec<SharedMod>,
+}
+
+/// A list in both shared forms.
+#[derive(Debug, Clone, Serialize)]
+pub struct SharedCodes {
+    /// One line of text that every aVIary version reads.
+    pub code: String,
+    /// The short form, for links.
+    pub short: String,
 }
 
 /// Mods that can be part of a list: everything aVIary can switch on and off.
@@ -176,6 +209,50 @@ pub fn encode(list: &SharedList) -> String {
     )
 }
 
+/// The short code for links, without a prefix. Leaves out the versions: import takes the newest.
+pub fn encode_short(list: &SharedList) -> String {
+    let (official, other): (Vec<_>, Vec<_>) = list
+        .mods
+        .iter()
+        .cloned()
+        .partition(|m| m.source == SharedSource::Official);
+    let short = ShortList {
+        n: list.name.clone(),
+        b: list.build.clone(),
+        o: official.into_iter().map(|m| m.id).collect(),
+        x: other,
+    };
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    // Writing to memory cannot fail.
+    let _ = z.write_all(&serde_json::to_vec(&short).unwrap_or_default());
+    format!(
+        "{SHORT_PREFIX}{}",
+        B64.encode(z.finish().unwrap_or_default())
+    )
+}
+
+fn decode_short(code: &str) -> Option<SharedList> {
+    let bytes = B64.decode(code.as_bytes()).ok()?;
+    let mut json = vec![];
+    flate2::read::ZlibDecoder::new(bytes.as_slice())
+        .take(SHORT_MAX)
+        .read_to_end(&mut json)
+        .ok()?;
+    let s: ShortList = serde_json::from_slice(&json).ok()?;
+    let official = s.o.into_iter().map(|id| SharedMod {
+        id,
+        name: String::new(),
+        version: String::new(),
+        source: SharedSource::Official,
+    });
+    Some(SharedList {
+        aviary_modlist: 1,
+        name: s.n,
+        build: s.b,
+        mods: official.chain(s.x).collect(),
+    })
+}
+
 /// Reads a shared list: the one-line code (anywhere in the pasted text) or plain JSON.
 pub fn decode(text: &str) -> Result<SharedList> {
     let text = text.trim();
@@ -188,17 +265,26 @@ pub fn decode(text: &str) -> Result<SharedList> {
         .or_else(|| {
             text.find("aviary://list/")
                 .map(|p| p + "aviary://list/".len())
-        });
+        })
+        // A link that went through a redirect (YouTube), or a code that lost its prefix.
+        .or_else(|| text.find("%3Flist%3D").map(|p| p + "%3Flist%3D".len()))
+        .or_else(|| text.find(LONG_START));
     let list: SharedList = if let Some(pos) = start {
         let code: String = text[pos..]
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        let bytes = B64
-            .decode(code.as_bytes())
-            .map_err(|_| Error::Invalid("this mod list code is damaged".into()))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| Error::Invalid("this mod list code is damaged".into()))?
+        let damaged = || Error::Invalid("this mod list code is damaged".into());
+        if let Some(short) = code.strip_prefix(SHORT_PREFIX) {
+            decode_short(short).ok_or_else(damaged)?
+        } else if code.starts_with('z') {
+            return Err(Error::Invalid(
+                "this mod list was made by a newer aVIary; update first".into(),
+            ));
+        } else {
+            let bytes = B64.decode(code.as_bytes()).map_err(|_| damaged())?;
+            serde_json::from_slice(&bytes).map_err(|_| damaged())?
+        }
     } else if text.starts_with('{') {
         serde_json::from_str(text).map_err(|e| Error::Invalid(format!("not a mod list: {e}")))?
     } else {
@@ -296,9 +382,14 @@ pub fn preview(
                 None => ImportStatus::NotFound,
             },
         };
+        // Short links carry no names: the player's own mod list has them.
+        let name = match key.as_ref().and_then(|k| catalog.get(k)) {
+            Some(c) if m.name.is_empty() => c.entry.name.clone(),
+            _ => m.name.clone(),
+        };
         items.push(ImportItem {
             id: m.id.clone(),
-            name: m.name.clone(),
+            name,
             version: m.version.clone(),
             key,
             status,
@@ -354,7 +445,89 @@ mod tests {
         ] {
             assert_eq!(decode(&link).unwrap(), l, "{link}");
         }
+        // The start of the line got lost, or YouTube wrapped the link in its own.
+        for text in [
+            format!("LIST:{bare}"),
+            format!("my list {bare} enjoy"),
+            format!(
+                "https://www.youtube.com/redirect?event=x&q=https%3A%2F%2Faviary.at%2Fopen%2F%3Flist%3D{bare}&v=y"
+            ),
+        ] {
+            assert_eq!(decode(&text).unwrap(), l, "{text}");
+        }
         assert!(decode("hello").is_err());
         assert!(decode(&format!("{CODE_PREFIX}!!!")).is_err());
+    }
+
+    #[test]
+    fn short_links_hold_long_lists() {
+        let official = |i: usize| SharedMod {
+            id: format!("some-longer-mod-id-{i}"),
+            name: format!("Some Longer Mod Name {i}"),
+            version: "1.2.3".into(),
+            source: SharedSource::Official,
+        };
+        let own = SharedMod {
+            id: "cam".into(),
+            name: "Cam".into(),
+            version: "2".into(),
+            source: SharedSource::Github {
+                repo: "someone/cam".into(),
+            },
+        };
+        let mut l = SharedList {
+            aviary_modlist: 1,
+            name: "Nacht in Vice City é".into(),
+            build: "larp".into(),
+            mods: (0..100).map(official).collect(),
+        };
+        l.mods.push(own.clone());
+        let short = encode_short(&l);
+        assert!(short.len() < 2000, "{}", short.len());
+        for text in [
+            format!("https://aviary.at/open/?list={short}"),
+            format!("aviary://list/{short}"),
+            format!("{CODE_PREFIX}{short}"),
+        ] {
+            let back = decode(&text).unwrap();
+            assert_eq!((&back.name, &back.build), (&l.name, &l.build));
+            assert_eq!(back.mods.len(), 101);
+            assert_eq!(back.mods[7].id, l.mods[7].id);
+            assert_eq!(back.mods[7].source, SharedSource::Official);
+            // Mods from elsewhere keep everything, as the player's own mod list may not know them.
+            assert_eq!(back.mods[100], own);
+        }
+        // Damaged, cut off, or from a later version.
+        assert!(decode(&format!("{CODE_PREFIX}{}", &short[..short.len() / 2])).is_err());
+        assert!(decode(&format!("{CODE_PREFIX}z2AAAA")).is_err());
+        let newer = decode(&format!("{CODE_PREFIX}z3AAAA")).unwrap_err();
+        assert!(newer.to_string().contains("newer aVIary"), "{newer}");
+    }
+
+    #[test]
+    fn a_published_short_link_keeps_working() {
+        // Posted under a video: this format can never change.
+        let l = decode(concat!(
+            "https://aviary.at/open/?list=z2eNotjTFOxUAMRK-ych1fIB1QIDqKDw2icBIna-GsF-_mRwhxd",
+            "-QP3czozcw3FBjhkjm9aJedOqfHy116fUrPD-n-EF1ggAlGUPIKAxiMb0CbSEM-ajYXggG22jAfgWbWu",
+            "nMI2xnbydwx5H_SOlNgylZkIdyts7YIjBY8MztjoysHU2wV7ezxWrkgqaKUzi7mUXFaxKLDGs46dSkbf",
+            "h4yf8QGDNDM_QttXWW-7VzJhSZlPJl6_osEZ6uTSm031xjef34B7J1egw",
+        ))
+        .unwrap();
+        assert_eq!(l.name, "The Ultimate GTA VI PC Build");
+        assert_eq!(l.build, "larp");
+        assert_eq!(l.mods.len(), 15);
+        assert_eq!(l.mods[0].id, "agiis-euphoria");
+        assert_eq!(l.mods[14].id, "vise");
+    }
+
+    #[test]
+    fn a_short_code_cannot_unpack_without_limit() {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(b"{\"n\":\"").unwrap();
+        z.write_all(&vec![b'a'; 50_000_000]).unwrap();
+        z.write_all(b"\"}").unwrap();
+        let code = B64.encode(z.finish().unwrap());
+        assert!(decode(&format!("{CODE_PREFIX}{SHORT_PREFIX}{code}")).is_err());
     }
 }

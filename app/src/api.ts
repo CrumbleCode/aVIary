@@ -321,7 +321,7 @@ export const api = {
   renameList: (from: string, to: string) => invoke<ListsView>('rename_list', { from, to }),
   deleteList: (name: string) => invoke<ListsView>('delete_list', { name }),
   switchList: (name: string) => invoke<Report>('switch_list', { name }),
-  exportList: (name: string) => invoke<string>('export_list', { name }),
+  exportList: (name: string) => invoke<SharedCodes>('export_list', { name }),
   importPreview: (text: string) => invoke<ImportPreview>('import_preview', { text }),
   launchProgram: (key: string, index: number) => invoke<void>('launch_program', { key, index }),
   runInstaller: (key: string, uninstall: boolean) => invoke<number | null>('run_installer', { key, uninstall }),
@@ -374,6 +374,11 @@ export interface ModList {
 export interface ListsView {
   active: string
   lists: ModList[]
+}
+/** A list to share: a line of text every version reads, and the short code for a link. */
+export interface SharedCodes {
+  code: string
+  short: string
 }
 export type SharedSource = 'official' | { registry: { url: string; public_key?: string } } | { github: { repo: string } }
 export interface ImportItem {
