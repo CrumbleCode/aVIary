@@ -7,6 +7,8 @@
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 use aviary_core::comments::{
     Comment, CommentCursor, CommentPage, CommentsClient, CommentsConfig, CommentsError,
     SessionInfo, SignUpResult, Tokens, TotpEnroll,
@@ -20,6 +22,15 @@ const VAULT_ACCOUNT: &str = "session";
 
 /// Serializes token refresh and vault writes so two commands never rotate the same refresh token.
 static AUTH_LOCK: Mutex<()> = Mutex::new(());
+
+/// What the OS credential vault stores: the token pair plus the project URL it belongs to, so a
+/// changed configuration never reuses an old project's session.
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredSession {
+    #[serde(default)]
+    project_url: String,
+    tokens: Tokens,
+}
 
 impl From<CommentsError> for UiError {
     fn from(e: CommentsError) -> Self {
@@ -35,17 +46,17 @@ impl From<CommentsError> for UiError {
 /// other platforms are not shipped and report a clear error.
 #[cfg(target_os = "windows")]
 mod vault {
-    use super::{CommentsError, Tokens, VAULT_ACCOUNT, VAULT_SERVICE};
+    use super::{CommentsError, StoredSession, VAULT_ACCOUNT, VAULT_SERVICE};
 
     fn entry() -> Result<keyring::Entry, CommentsError> {
         keyring::Entry::new(VAULT_SERVICE, VAULT_ACCOUNT)
             .map_err(|e| CommentsError::Other(format!("credential vault: {e}")))
     }
 
-    pub fn load() -> Result<Option<Tokens>, CommentsError> {
+    pub fn load() -> Result<Option<StoredSession>, CommentsError> {
         let entry = entry()?;
         match entry.get_password() {
-            Ok(text) => serde_json::from_str::<Tokens>(&text).map(Some).map_err(|_| {
+            Ok(text) => serde_json::from_str::<StoredSession>(&text).map(Some).map_err(|_| {
                 CommentsError::Auth("stored session is unreadable; sign in again".into())
             }),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -53,8 +64,8 @@ mod vault {
         }
     }
 
-    pub fn save(tokens: &Tokens) -> Result<(), CommentsError> {
-        let text = serde_json::to_string(tokens)
+    pub fn save(session: &StoredSession) -> Result<(), CommentsError> {
+        let text = serde_json::to_string(session)
             .map_err(|e| CommentsError::Other(format!("session: {e}")))?;
         entry()?
             .set_password(&text)
@@ -71,7 +82,7 @@ mod vault {
 
 #[cfg(not(target_os = "windows"))]
 mod vault {
-    use super::{CommentsError, Tokens};
+    use super::{CommentsError, StoredSession};
 
     fn unavailable<T>() -> Result<T, CommentsError> {
         Err(CommentsError::Other(
@@ -79,11 +90,11 @@ mod vault {
         ))
     }
 
-    pub fn load() -> Result<Option<Tokens>, CommentsError> {
+    pub fn load() -> Result<Option<StoredSession>, CommentsError> {
         unavailable()
     }
 
-    pub fn save(_tokens: &Tokens) -> Result<(), CommentsError> {
+    pub fn save(_session: &StoredSession) -> Result<(), CommentsError> {
         unavailable()
     }
 
@@ -113,17 +124,39 @@ fn client() -> Res<CommentsClient> {
     CommentsClient::new(cfg).map_err(Into::into)
 }
 
-/// Exchanges the refresh token, persists the rotated pair, or clears the vault on failure.
+/// Loads the vault session only when it belongs to the currently configured project; a session from
+/// another project URL is cleared so it can never be sent to the new project.
+fn load_tokens(client: &CommentsClient) -> Result<Option<Tokens>, CommentsError> {
+    let Some(stored) = vault::load()? else {
+        return Ok(None);
+    };
+    if stored.project_url != client.config().url {
+        let _ = vault::clear();
+        return Ok(None);
+    }
+    Ok(Some(stored.tokens))
+}
+
+fn save_tokens(client: &CommentsClient, tokens: &Tokens) -> Result<(), CommentsError> {
+    vault::save(&StoredSession {
+        project_url: client.config().url.clone(),
+        tokens: tokens.clone(),
+    })
+}
+
+/// Exchanges the refresh token and persists the rotated pair. Only a definitive auth rejection
+/// clears the vault; network, rate-limit and server errors keep the stored session for a retry.
 fn refresh(client: &CommentsClient, tokens: Tokens) -> Res<Tokens> {
     match client.refresh(&tokens.refresh_token) {
         Ok(fresh) => {
-            vault::save(&fresh)?;
+            save_tokens(client, &fresh)?;
             Ok(fresh)
         }
-        Err(_) => {
+        Err(CommentsError::Auth(_)) => {
             let _ = vault::clear();
             Err(CommentsError::Auth("your session expired; sign in again".into()).into())
         }
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -132,8 +165,8 @@ fn refresh(client: &CommentsClient, tokens: Tokens) -> Res<Tokens> {
 fn with_auth<T>(f: impl Fn(&CommentsClient, &Tokens) -> Result<T, CommentsError>) -> Res<T> {
     let _guard = lock(&AUTH_LOCK);
     let client = client()?;
-    let mut tokens = vault::load()?
-        .ok_or_else(|| CommentsError::Auth("sign in to comment".into()))?;
+    let mut tokens =
+        load_tokens(&client)?.ok_or_else(|| CommentsError::Auth("sign in to comment".into()))?;
     if tokens.expires_at <= now_unix() + 60 {
         tokens = refresh(&client, tokens)?;
     }
@@ -150,7 +183,7 @@ fn with_auth<T>(f: impl Fn(&CommentsClient, &Tokens) -> Result<T, CommentsError>
 fn totp_finish(factor_id: String, code: String) -> Res<SessionInfo> {
     with_auth(|client, tokens| {
         let fresh = client.totp_verify(&tokens.access_token, &factor_id, &code)?;
-        vault::save(&fresh)?;
+        save_tokens(client, &fresh)?;
         client.session_info(&fresh)
     })
 }
@@ -166,24 +199,25 @@ pub(crate) async fn comments_session() -> Res<SessionInfo> {
         };
         let client = CommentsClient::new(cfg)?;
         let _guard = lock(&AUTH_LOCK);
-        let Some(tokens) = vault::load()? else {
+        let Some(tokens) = load_tokens(&client)? else {
             return Ok(signed_out(true));
         };
         let tokens = if tokens.expires_at <= now_unix() + 60 {
             match refresh(&client, tokens) {
                 Ok(fresh) => fresh,
-                Err(_) => return Ok(signed_out(true)),
+                Err(e) if e.kind == "auth" => return Ok(signed_out(true)),
+                Err(e) => return Err(e),
             }
         } else {
             tokens
         };
         match client.session_info(&tokens) {
             Ok(info) => Ok(info),
-            Err(CommentsError::Network(e)) => Err(CommentsError::Network(e).into()),
-            Err(_) => {
+            Err(CommentsError::Auth(_)) => {
                 let _ = vault::clear();
                 Ok(signed_out(true))
             }
+            Err(e) => Err(e.into()),
         }
     })
     .await
@@ -196,10 +230,11 @@ pub(crate) async fn comments_sign_up(
     password: String,
 ) -> Res<SignUpResult> {
     blocking(move || {
+        let _guard = lock(&AUTH_LOCK);
         let client = client()?;
         let outcome = client.sign_up(&email, &username, &password)?;
         if let Some(tokens) = &outcome.tokens {
-            vault::save(tokens)?;
+            save_tokens(&client, tokens)?;
         }
         Ok(outcome.result)
     })
@@ -209,10 +244,11 @@ pub(crate) async fn comments_sign_up(
 #[tauri::command]
 pub(crate) async fn comments_sign_in(identifier: String, password: String) -> Res<SessionInfo> {
     blocking(move || {
+        let _guard = lock(&AUTH_LOCK);
         let client = client()?;
         let tokens = client.sign_in(&identifier, &password)?;
         let info = client.session_info(&tokens)?;
-        vault::save(&tokens)?;
+        save_tokens(&client, &tokens)?;
         Ok(info)
     })
     .await
@@ -221,12 +257,14 @@ pub(crate) async fn comments_sign_in(identifier: String, password: String) -> Re
 #[tauri::command]
 pub(crate) async fn comments_sign_out() -> Res<()> {
     blocking(|| {
+        let _guard = lock(&AUTH_LOCK);
         let loaded = vault::load();
-        if let Ok(Some(tokens)) = &loaded
+        if let Ok(Some(stored)) = &loaded
             && let Ok(cfg) = CommentsConfig::load(&paths::data_home())
             && let Ok(client) = CommentsClient::new(cfg)
+            && stored.project_url == client.config().url
         {
-            let _ = client.sign_out(&tokens.access_token);
+            let _ = client.sign_out(&stored.tokens.access_token);
         }
         let _ = vault::clear();
         loaded?;

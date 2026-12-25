@@ -139,14 +139,9 @@ impl CommentsConfig {
         }
     }
 
-    /// Checks the URL is a bare HTTPS origin and the key is present. Never logs the key.
+    /// Checks the URL is a bare HTTPS Supabase origin and the key is present. Never logs the key.
     pub fn validate(self) -> CResult<Self> {
-        let url = self.url.trim().trim_end_matches('/').to_string();
-        if !url.starts_with("https://") || url.len() > 200 || url[8..].contains('/') {
-            return Err(CommentsError::NotConfigured(
-                "the comments project URL must look like https://<ref>.supabase.co".into(),
-            ));
-        }
+        let url = validate_project_url(&self.url)?;
         let anon_key = self.anon_key.trim().to_string();
         if anon_key.is_empty()
             || anon_key.len() > 1000
@@ -172,6 +167,58 @@ impl CommentsConfig {
     }
 }
 
+/// Checks a configured project URL strictly: HTTPS only, a Supabase host (`<label>.supabase.co`),
+/// no userinfo, port, query, fragment or path, and no whitespace or control characters. Returns the
+/// canonical `https://<host>` origin.
+fn validate_project_url(raw: &str) -> CResult<String> {
+    fn bad() -> CommentsError {
+        CommentsError::NotConfigured(
+            "the comments project URL must look like https://<ref>.supabase.co".into(),
+        )
+    }
+    if raw.is_empty()
+        || raw.len() > 200
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(bad());
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| bad())?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.path().is_empty() || url.path() == "/")
+    {
+        return Err(bad());
+    }
+    // `Url::port()` hides an explicit default port (:443), so inspect the raw authority too.
+    let authority = raw
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+        .unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains(':') {
+        return Err(bad());
+    }
+    let host = url.host_str().ok_or_else(bad)?;
+    let prefix = host.strip_suffix(".supabase.co").ok_or_else(bad)?;
+    let labels_ok = !prefix.is_empty()
+        && prefix.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    if !labels_ok {
+        return Err(bad());
+    }
+    Ok(format!("https://{host}"))
+}
+
 /// Percent-encodes one topic segment per RFC 3986 (unreserved bytes kept, UTF-8 bytes as `%XX`).
 pub fn encode_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
@@ -195,7 +242,13 @@ fn topic_segment(segment: &str, what: &str) -> CResult<String> {
             "{what} contains control characters"
         )));
     }
-    Ok(encode_segment(segment))
+    let encoded = encode_segment(segment);
+    if encoded == "." || encoded == ".." {
+        return Err(CommentsError::Invalid(format!(
+            "{what} cannot be a dot segment"
+        )));
+    }
+    Ok(encoded)
 }
 
 /// Topic key for an official (signed) registry mod: `v1/official/<entry-id>`.
@@ -221,12 +274,52 @@ pub fn github_topic_key(owner: &str, repo: &str) -> CResult<String> {
     Ok(format!("{TOPIC_VERSION}/github/{owner}/{repo}"))
 }
 
+fn hex_upper(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// A topic segment is either unreserved ASCII or a canonical `%XX` triplet: uppercase hex digits,
+/// not encoding an unreserved byte (those stay literal), decoding to valid UTF-8 without control
+/// characters, and never `.` or `..`.
 fn valid_topic_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment.len() <= 200
-        && segment
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%'))
+    if segment.is_empty() || segment.len() > 200 || segment == "." || segment == ".." {
+        return false;
+    }
+    let bytes = segment.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte == b'%' {
+            if i + 2 >= bytes.len() {
+                return false;
+            }
+            let (Some(high), Some(low)) = (hex_upper(bytes[i + 1]), hex_upper(bytes[i + 2])) else {
+                return false;
+            };
+            let value = (high << 4) | low;
+            if value.is_ascii_alphanumeric() || matches!(value, b'-' | b'.' | b'_' | b'~') {
+                return false;
+            }
+            decoded.push(value);
+            i += 3;
+        } else if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            decoded.push(byte);
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    match String::from_utf8(decoded) {
+        Ok(text) => {
+            !text.chars().any(char::is_control) && text != "." && text != ".."
+        }
+        Err(_) => false,
+    }
 }
 
 /// Validates a topic key produced by the helpers above and returns it trimmed.
@@ -950,8 +1043,8 @@ fn parse_tokens(value: &Value) -> CResult<Tokens> {
     })
 }
 
-/// Maps a GoTrue/PostgREST error payload to a [`CommentsError`]. Server messages are passed on only
-/// when they are our own trigger messages; auth errors are normalized to avoid leaking details.
+/// Maps a GoTrue/PostgREST error payload to a [`CommentsError`]. Raw server text is never passed
+/// on: only an allowlist of our own trigger messages selects a kind, and every message is fixed.
 fn map_error(status: u16, value: &Value) -> CommentsError {
     let code = value
         .get("error_code")
@@ -965,60 +1058,65 @@ fn map_error(status: u16, value: &Value) -> CommentsError {
         .or_else(|| value.get("msg").and_then(Value::as_str))
         .or_else(|| value.get("error").and_then(Value::as_str))
         .unwrap_or("");
+    let error = value.get("error").and_then(Value::as_str).unwrap_or("");
+    let lower = raw.to_ascii_lowercase();
+    let error_lower = error.to_ascii_lowercase();
 
-    let text = if raw.contains("rate_limited") {
+    // Known database trigger messages (allowlist): each maps to one fixed error.
+    if raw.contains("rate_limited") {
         return CommentsError::RateLimited(
             "you are commenting too fast; wait a few minutes".into(),
         );
-    } else if raw.contains("username_taken") || raw.contains("duplicate key") || code == "23505" {
-        return CommentsError::Conflict("that username is taken".into());
-    } else if raw.contains("username")
-        && (raw.contains("Database error") || raw.contains("invalid"))
-    {
-        return CommentsError::Invalid(
-            "usernames are 3-24 letters, digits or underscores".into(),
-        );
-    } else if raw.contains("empty_body") || raw.contains("body_too_long") {
-        "comments are 1-2000 characters of plain text".to_string()
-    } else if raw.contains("comment_not_found") {
+    }
+    if raw.contains("empty_body") || raw.contains("body_too_long") {
+        return CommentsError::Invalid("comments are 1-2000 characters of plain text".into());
+    }
+    if raw.contains("comment_not_found") {
         return CommentsError::NotFound("comment not found".into());
-    } else if raw.contains("not_a_moderator") {
+    }
+    if raw.contains("not_a_moderator") {
         return CommentsError::Forbidden("only moderators can do that".into());
-    } else if raw.contains("validation_failed") || raw.contains("invalid_credentials") {
-        "invalid username or password".to_string()
-    } else if raw.contains("mfa") {
+    }
+    if raw.contains("not_authenticated") {
+        return CommentsError::Auth("sign in first".into());
+    }
+    if raw.contains("username_taken")
+        || raw.contains("duplicate key")
+        || raw.contains("profiles_username")
+        || raw.contains("reports_one_per_user")
+        || code == "23505"
+    {
+        return CommentsError::Conflict("that username or report already exists".into());
+    }
+    if raw.contains("validation_failed") {
+        return CommentsError::Invalid("invalid username or password".into());
+    }
+
+    // GoTrue authentication outcomes.
+    if lower.contains("mfa") || error_lower.contains("mfa") || code.contains("mfa") {
         return CommentsError::MfaRequired("verify your authenticator code".into());
-    } else {
-        raw.to_string()
-    };
+    }
+    if error_lower == "invalid_grant"
+        || error_lower == "invalid_credentials"
+        || lower.contains("invalid_grant")
+        || lower.contains("invalid refresh token")
+        || lower.contains("invalid login credentials")
+        || lower.contains("refresh token not found")
+    {
+        return CommentsError::Auth("invalid username, password or session".into());
+    }
 
     match status {
-        400 | 422 => CommentsError::Invalid(text),
-        401 => CommentsError::Auth(if text.is_empty() {
-            "sign in first".to_string()
-        } else {
-            text
-        }),
-        403 => CommentsError::Forbidden(if text.is_empty() {
-            "you cannot do that".to_string()
-        } else {
-            text
-        }),
-        404 => CommentsError::NotFound(text),
-        409 => CommentsError::Conflict(text),
+        400 | 422 => CommentsError::Invalid("the comments request was rejected".into()),
+        401 => CommentsError::Auth("sign in first".into()),
+        403 => CommentsError::Forbidden("you cannot do that".into()),
+        404 => CommentsError::NotFound("not found".into()),
+        409 => CommentsError::Conflict("that username or report already exists".into()),
         429 => CommentsError::RateLimited("too many requests; try again later".into()),
         500..=599 => {
-            if raw.contains("Database error") {
-                CommentsError::Conflict("that username or report already exists".into())
-            } else {
-                CommentsError::Other("the comments server had a problem; try again".into())
-            }
+            CommentsError::Other("the comments server had a problem; try again".into())
         }
-        _ => CommentsError::Other(if text.is_empty() {
-            format!("comments request failed ({status})")
-        } else {
-            text
-        }),
+        _ => CommentsError::Other(format!("comments request failed ({status})")),
     }
 }
 
@@ -1050,9 +1148,13 @@ mod tests {
     #[test]
     fn topic_helpers_reject_empty_or_control_segments() {
         assert!(official_topic_key("").is_err());
+        assert!(official_topic_key(".").is_err());
+        assert!(official_topic_key("..").is_err());
         assert!(official_topic_key("a\nb").is_err());
         assert!(registry_topic_key("", "m").is_err());
+        assert!(registry_topic_key("..", "m").is_err());
         assert!(github_topic_key("owner", "re\npo").is_err());
+        assert!(github_topic_key("..", "repo").is_err());
         assert!(github_topic_key(&"x".repeat(201), "repo").is_err());
     }
 
@@ -1068,6 +1170,25 @@ mod tests {
         assert!(normalize_topic("v1/registry/source/mod/extra").is_err());
         assert!(normalize_topic("v1/official/a b").is_err());
         assert!(normalize_topic("").is_err());
+        // Canonical percent-encoding only: uppercase hex, no unreserved bytes encoded, no dot
+        // segments, decodes to UTF-8 without control characters.
+        assert!(normalize_topic("v1/official/a%20b").is_ok());
+        assert!(normalize_topic("v1/registry/list-1/my%20mod%2Fv2").is_ok());
+        assert!(normalize_topic("v1/official/caf%C3%A9").is_ok());
+        assert!(normalize_topic("v1/official/100%25").is_ok());
+        assert!(normalize_topic("v1/official/a%2fb").is_err());
+        assert!(normalize_topic("v1/official/a%2").is_err());
+        assert!(normalize_topic("v1/official/a%").is_err());
+        assert!(normalize_topic("v1/official/%41bc").is_err());
+        assert!(normalize_topic("v1/official/%2E").is_err());
+        assert!(normalize_topic("v1/official/%2e%2e").is_err());
+        assert!(normalize_topic("v1/official/.").is_err());
+        assert!(normalize_topic("v1/official/..").is_err());
+        assert!(normalize_topic("v1/registry/../mod").is_err());
+        assert!(normalize_topic("v1/registry/%2E%2E/mod").is_err());
+        assert!(normalize_topic("v1/official/a%0Ab").is_err());
+        assert!(normalize_topic("v1/official/a%00b").is_err());
+        assert!(normalize_topic("v1/official/a%FF").is_err());
     }
 
     #[test]
@@ -1141,22 +1262,42 @@ mod tests {
         assert_eq!(map_error(409, &dup).kind(), "conflict");
 
         let creds = json!({
-            "error": "invalid_credentials",
+            "error": "invalid_grant",
             "error_description": "Invalid login credentials"
         });
-        assert_eq!(map_error(400, &creds).kind(), "invalid");
+        assert_eq!(map_error(400, &creds).kind(), "auth");
 
         let forbidden = json!({ "message": "not_a_moderator" });
         assert_eq!(map_error(403, &forbidden).kind(), "forbidden");
 
-        let unauth = json!({ "message": "JWT expired" });
-        assert_eq!(map_error(401, &unauth).kind(), "auth");
+        let unauth = json!({ "message": "not_authenticated" });
+        assert_eq!(map_error(400, &unauth).kind(), "auth");
 
         let missing = json!({ "message": "comment_not_found" });
         assert_eq!(map_error(400, &missing).kind(), "not_found");
 
         let too_many = json!({ "error": "over_request_rate_limit" });
         assert_eq!(map_error(429, &too_many).kind(), "rate_limited");
+
+        let body = json!({ "message": "body_too_long" });
+        assert_eq!(map_error(400, &body).kind(), "invalid");
+
+        // Raw server text (including a would-be HTML payload or email) never reaches the detail.
+        let raw = json!({
+            "message": "<script>alert('x')</script> secret@example.test",
+            "error_description": "<b>boom</b>"
+        });
+        let mapped = map_error(400, &raw);
+        assert_eq!(mapped.kind(), "invalid");
+        assert!(!mapped.to_string().contains("script"));
+        assert!(!mapped.to_string().contains("boom"));
+        assert!(!mapped.to_string().contains("secret@example.test"));
+
+        let server = json!({ "message": "Database error: relation \"users\" leak@example.test" });
+        let mapped = map_error(500, &server);
+        assert_eq!(mapped.kind(), "other");
+        assert!(!mapped.to_string().contains("Database error"));
+        assert!(!mapped.to_string().contains("leak@example.test"));
     }
 
     #[test]
@@ -1172,7 +1313,7 @@ mod tests {
     #[test]
     fn config_validation_requires_https_origin_and_key() {
         let ok = CommentsConfig {
-            url: " https://abc.supabase.co/ ".into(),
+            url: "https://abc.supabase.co/".into(),
             anon_key: " sb_publishable_x ".into(),
         }
         .validate()
@@ -1180,13 +1321,56 @@ mod tests {
         assert_eq!(ok.url, "https://abc.supabase.co");
         assert_eq!(ok.anon_key, "sb_publishable_x");
 
-        for bad in [
-            CommentsConfig { url: "http://abc.supabase.co".into(), anon_key: "k".into() },
-            CommentsConfig { url: "https://abc.supabase.co/rest/v1".into(), anon_key: "k".into() },
-            CommentsConfig { url: "https://abc.supabase.co".into(), anon_key: " ".into() },
-        ] {
-            assert_eq!(bad.validate().unwrap_err().kind(), "comments_not_configured");
+        let allowed = [
+            "https://abc.supabase.co",
+            "https://abc.supabase.co/",
+            "https://project-ref-123.supabase.co",
+        ];
+        for url in allowed {
+            let cfg = CommentsConfig { url: url.into(), anon_key: "k".into() };
+            let canonical = url.trim_start_matches("https://").trim_end_matches('/');
+            assert_eq!(cfg.validate().unwrap().url, format!("https://{canonical}"));
         }
+
+        for bad in [
+            "http://abc.supabase.co",
+            "https://abc.supabase.co/rest/v1",
+            "https://abc.supabase.co//",
+            "https://user:pass@abc.supabase.co",
+            "https://user@abc.supabase.co",
+            "https://abc.supabase.co:8443",
+            "https://abc.supabase.co:443",
+            "https://abc.supabase.co?x=1",
+            "https://abc.supabase.co/?x=1",
+            "https://abc.supabase.co#frag",
+            "https://abc.supabase.co.evil.test",
+            "https://evil-supabase.co",
+            "https://.supabase.co",
+            "https://a..supabase.co",
+            "https://-bad.supabase.co",
+            "https://abc.supabase.co ",
+            " https://abc.supabase.co",
+            "https://abc.supabase.co/\n",
+            "https://abc.supabase.co\t",
+            "",
+        ] {
+            let cfg = CommentsConfig { url: bad.into(), anon_key: "k".into() };
+            assert_eq!(
+                cfg.validate().unwrap_err().kind(),
+                "comments_not_configured",
+                "URL should be rejected: {bad:?}"
+            );
+        }
+        for bad_key in ["", " ", "a b"] {
+            let cfg = CommentsConfig {
+                url: "https://abc.supabase.co".into(),
+                anon_key: bad_key.into(),
+            };
+            assert_eq!(cfg.validate().unwrap_err().kind(), "comments_not_configured");
+        }
+        let long_key = "x".repeat(1001);
+        let cfg = CommentsConfig { url: "https://abc.supabase.co".into(), anon_key: long_key };
+        assert_eq!(cfg.validate().unwrap_err().kind(), "comments_not_configured");
     }
 
     #[test]

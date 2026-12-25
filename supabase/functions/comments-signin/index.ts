@@ -4,7 +4,15 @@
 // live in auth.users and must never be exposed to clients. This function runs server-side with the
 // service_role key: it resolves the username to an email through the service-role-only SQL function
 // public.login_email(text), then forwards email + password to GoTrue's password grant and returns
-// only the token response. Nothing here is bundled into the desktop app.
+// only the five token fields. Nothing here is bundled into the desktop app.
+//
+// Security notes:
+//   * The username is validated with the same pattern as the profiles table before any lookup.
+//   * An unknown username runs the same cost as a wrong password: a dummy GoTrue password grant
+//     plus a local PBKDF2 derivation, and returns the same fixed 400 invalid_credentials body.
+//   * The token response is reconstructed from an allowlist (no `user` object, no email/metadata).
+//   * Function-level rate limiting below is best-effort per isolate only; GoTrue's built-in
+//     password/rate limits stay authoritative. Add Supabase CAPTCHA or a shared store if abused.
 //
 // Deploy:
 //   supabase functions deploy comments-signin --no-verify-jwt --project-ref <ref>
@@ -16,11 +24,148 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY') ?? ''
 
+const USERNAME_RE = /^[A-Za-z0-9_]{3,24}$/
+const DUMMY_EMAIL = 'no-such-user@invalid.example'
+
+const INVALID_CREDENTIALS = {
+  error: 'invalid_credentials',
+  error_description: 'Invalid login credentials',
+  message: 'Invalid login credentials',
+}
+
+// Best-effort per-isolate throttle. Isolates restart freely, so this only blunts bursts; GoTrue's
+// own password attempt limits remain the real control.
+const WINDOW_MS = 60_000
+const MAX_ATTEMPTS = 30
+const attempts = new Map<string, { count: number; resetAt: number }>()
+
+function allowRequest(key: string, now = Date.now()): boolean {
+  if (attempts.size > 5000) {
+    for (const [k, v] of attempts) {
+      if (v.resetAt <= now) attempts.delete(k)
+    }
+  }
+  const entry = attempts.get(key)
+  if (!entry || entry.resetAt <= now) {
+    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS })
+    return true
+  }
+  if (entry.count >= MAX_ATTEMPTS) return false
+  entry.count += 1
+  return true
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+async function readJson(resp: Response): Promise<Record<string, unknown>> {
+  try {
+    const value = await resp.json()
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+async function passwordGrant(email: string, password: string): Promise<Response> {
+  return await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: {
+      apikey: ANON_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email, password }),
+  })
+}
+
+/** Extra work on the unknown-user path so it costs roughly as much as a wrong-password check. */
+async function equalizeTiming(password: string): Promise<void> {
+  try {
+    const encoder = new TextEncoder()
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    )
+    await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: encoder.encode('aviary-comments-signin-dummy'),
+        iterations: 100_000,
+        hash: 'SHA-256',
+      },
+      key,
+      256,
+    )
+  } catch {
+    // Timing noise only; never fail the request because of it.
+  }
+}
+
+function isInvalidCredentials(body: Record<string, unknown>): boolean {
+  const code = String(body.error ?? body.error_code ?? body.code ?? '').toLowerCase()
+  const description = String(body.error_description ?? body.message ?? body.msg ?? '').toLowerCase()
+  return (
+    code === 'invalid_grant' ||
+    code === 'invalid_credentials' ||
+    description.includes('invalid login credentials') ||
+    description.includes('invalid grant')
+  )
+}
+
+function isMfaRequired(body: Record<string, unknown>): boolean {
+  const code = String(body.error ?? body.error_code ?? body.code ?? '').toLowerCase()
+  const description = String(body.error_description ?? body.message ?? body.msg ?? '').toLowerCase()
+  return code.includes('mfa') || description.includes('mfa')
+}
+
+/** Fixed, allowlisted error shape: no raw provider text, no user fields. */
+function errorResponse(status: number, body: Record<string, unknown>): Response {
+  if (status === 429) {
+    return json({ error: 'rate_limited', message: 'too many requests' }, 429)
+  }
+  if (isInvalidCredentials(body)) {
+    return json(INVALID_CREDENTIALS, 400)
+  }
+  if (isMfaRequired(body)) {
+    return json(
+      { error: 'mfa_required', error_description: 'verify your authenticator code' },
+      400,
+    )
+  }
+  if (status >= 500) {
+    return json({ error: 'authentication_failed', message: 'could not sign in right now' }, 502)
+  }
+  return json({ error: 'authentication_failed', message: 'could not sign in' }, 400)
+}
+
+async function tokenResponse(token: Response): Promise<Response> {
+  const raw = await readJson(token)
+  if (token.status >= 200 && token.status < 300) {
+    if (typeof raw.access_token !== 'string' || raw.access_token.length === 0) {
+      return json({ error: 'authentication_failed', message: 'could not sign in' }, 502)
+    }
+    // Reconstruct only the token fields; never forward the user object or any email.
+    return json(
+      {
+        access_token: raw.access_token,
+        refresh_token: typeof raw.refresh_token === 'string' ? raw.refresh_token : '',
+        token_type: typeof raw.token_type === 'string' ? raw.token_type : 'bearer',
+        expires_in: typeof raw.expires_in === 'number' ? raw.expires_in : null,
+        expires_at: typeof raw.expires_at === 'number' ? raw.expires_at : null,
+      },
+      200,
+    )
+  }
+  return errorResponse(token.status, raw)
 }
 
 Deno.serve(async (req) => {
@@ -29,6 +174,12 @@ Deno.serve(async (req) => {
   }
   if (!SUPABASE_URL || !SERVICE_ROLE_KEY || !ANON_KEY) {
     return json({ error: 'server_not_configured', message: 'function secrets are missing' }, 500)
+  }
+
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? ''
+  const clientKey = forwarded || req.headers.get('cf-connecting-ip') || 'unknown'
+  if (!allowRequest(clientKey)) {
+    return json({ error: 'rate_limited', message: 'too many requests' }, 429)
   }
 
   let username = ''
@@ -43,36 +194,50 @@ Deno.serve(async (req) => {
   if (!username || !password) {
     return json({ error: 'validation_failed', message: 'username and password are required' }, 400)
   }
+  if (!USERNAME_RE.test(username)) {
+    return json({ error: 'validation_failed', message: 'invalid username' }, 400)
+  }
 
-  const lookup = await fetch(`${SUPABASE_URL}/rest/v1/rpc/login_email`, {
-    method: 'POST',
-    headers: {
-      apikey: SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ p_username: username }),
-  })
+  let lookup: Response
+  try {
+    lookup = await fetch(`${SUPABASE_URL}/rest/v1/rpc/login_email`, {
+      method: 'POST',
+      headers: {
+        apikey: SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ p_username: username }),
+    })
+  } catch {
+    return json({ error: 'authentication_failed', message: 'could not sign in right now' }, 502)
+  }
   if (!lookup.ok) {
-    return json({ error: 'server_error', message: 'could not look up username' }, 500)
+    return json({ error: 'authentication_failed', message: 'could not sign in right now' }, 502)
   }
-  const email = await lookup.json()
-  if (typeof email !== 'string' || !email) {
-    // Same shape and status as a wrong password, so usernames are not enumerated here.
-    return json({ error: 'invalid_credentials', error_description: 'Invalid login credentials', message: 'Invalid login credentials' }, 400)
+  let email = ''
+  try {
+    const data = await lookup.json()
+    email = typeof data === 'string' ? data : ''
+  } catch {
+    email = ''
   }
 
-  const token = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: {
-      apikey: ANON_KEY,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ email, password }),
-  })
-  const text = await token.text()
-  return new Response(text, {
-    status: token.status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+  if (!email) {
+    // Same status/body and roughly the same work as a wrong password for a real account.
+    await equalizeTiming(password)
+    const dummy = await passwordGrant(DUMMY_EMAIL, password).catch(() => null)
+    if (dummy && dummy.status === 429) {
+      return json({ error: 'rate_limited', message: 'too many requests' }, 429)
+    }
+    return json(INVALID_CREDENTIALS, 400)
+  }
+
+  let token: Response
+  try {
+    token = await passwordGrant(email, password)
+  } catch {
+    return json({ error: 'authentication_failed', message: 'could not sign in right now' }, 502)
+  }
+  return await tokenResponse(token)
 })

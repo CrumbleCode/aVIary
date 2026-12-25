@@ -47,11 +47,20 @@ create unique index profiles_username_lower_key on public.profiles (lower(userna
 create table public.comments (
     id uuid primary key default gen_random_uuid(),
     topic text not null check (
-        topic ~ '^v1/(official/[^/\s]+|(registry|github)/[^/\s]+/[^/\s]+)$'
-        and char_length(topic) <= 512
+        char_length(topic) <= 512
+        and topic !~ '(^|/)\.\.?(/|$)'
+        and topic !~* '%2e'
+        and regexp_replace(topic, '%[0-9A-F]{2}', '', 'g') !~ '%'
+        and (
+            topic ~ '^v1/official/([A-Za-z0-9._~-]|%[0-9A-F]{2})+$'
+            or topic ~ '^v1/(registry|github)/([A-Za-z0-9._~-]|%[0-9A-F]{2})+/([A-Za-z0-9._~-]|%[0-9A-F]{2})+$'
+        )
     ),
     author_id uuid not null default auth.uid() references public.profiles (user_id) on delete cascade,
-    body text not null check (char_length(btrim(body)) between 1 and 2000),
+    body text not null check (
+        char_length(btrim(body)) between 1 and 2000
+        and translate(body, E'\n\t', '') !~ '[[:cntrl:]]'
+    ),
     created_at timestamptz not null default now(),
     edited_at timestamptz,
     deleted_at timestamptz
@@ -66,7 +75,10 @@ create table public.reports (
     comment_id uuid not null references public.comments (id) on delete cascade,
     reporter_id uuid not null default auth.uid() references public.profiles (user_id) on delete cascade,
     reason text not null check (reason in ('spam', 'abuse', 'off_topic', 'other')),
-    note text not null default '' check (char_length(note) <= 1000),
+    note text not null default '' check (
+        char_length(note) <= 1000
+        and translate(note, E'\n\t', '') !~ '[[:cntrl:]]'
+    ),
     status text not null default 'open' check (status in ('open', 'resolved', 'dismissed')),
     created_at timestamptz not null default now(),
     resolved_at timestamptz,
@@ -157,7 +169,8 @@ as $$
 $$;
 
 -- Comments insert guard: author is always auth.uid(), body is trimmed/validated, and the per-author
--- rate limit (5 comments / 10 minutes, deleted ones included) is enforced server-side.
+-- rate limit (5 comments / 10 minutes, deleted ones included) is enforced server-side. The
+-- transaction-scoped advisory lock serializes same-author inserts so a race cannot exceed the limit.
 create or replace function public.comments_before_insert()
 returns trigger
 language plpgsql
@@ -181,6 +194,8 @@ begin
     new.created_at := now();
     new.edited_at := null;
     new.deleted_at := null;
+    -- Serialize concurrent inserts per author so two racing requests cannot both pass the count.
+    perform pg_advisory_xact_lock(hashtextextended(new.author_id::text, 0));
     select count(*) into recent
     from public.comments
     where author_id = new.author_id and created_at > now() - interval '10 minutes';
@@ -299,10 +314,8 @@ create policy comments_update_own on public.comments
     using (author_id = auth.uid() or public.is_moderator())
     with check (author_id = auth.uid() or public.is_moderator());
 
-create policy comments_delete_own on public.comments
-    for delete to authenticated
-    using (author_id = auth.uid() or public.is_moderator());
-
+-- No DELETE policy: comments are soft-deleted through `comments_update_own` (deleted_at), and the
+-- DELETE privilege is revoked below, so no client can bypass the soft-delete guard trigger.
 create policy reports_insert_own on public.reports
     for insert to authenticated with check (reporter_id = auth.uid());
 
@@ -321,12 +334,22 @@ create policy moderation_actions_moderator_insert on public.moderation_actions
     with check (moderator_id = auth.uid() and public.is_moderator());
 
 -- Privileges: RLS narrows these; column grants keep server-controlled columns out of reach.
+-- Start from no table privileges for client roles, then grant only the intended columns. There is
+-- no DELETE grant on comments: soft delete is an UPDATE of deleted_at.
+revoke all on table
+    public.profiles,
+    public.comments,
+    public.reports,
+    public.moderation_actions
+from anon, authenticated;
+revoke delete on table public.comments from anon, authenticated;
+alter default privileges in schema public revoke delete on tables from anon, authenticated;
+
 grant select on public.profiles to anon, authenticated;
 
 grant select on public.comments to anon, authenticated;
 grant insert (topic, body) on public.comments to authenticated;
 grant update (body, deleted_at) on public.comments to authenticated;
-grant delete on public.comments to authenticated;
 
 grant select on public.reports to authenticated;
 grant insert (comment_id, reason, note) on public.reports to authenticated;
@@ -334,10 +357,6 @@ grant update (status, resolved_at, resolved_by) on public.reports to authenticat
 
 grant select on public.moderation_actions to authenticated;
 grant insert (comment_id, report_id, action, note) on public.moderation_actions to authenticated;
-
--- No anon access to reports or moderation_actions.
-revoke all on public.reports from anon;
-revoke all on public.moderation_actions from anon;
 
 grant execute on function public.is_moderator() to anon, authenticated;
 grant execute on function public.username_available(text) to anon, authenticated;
