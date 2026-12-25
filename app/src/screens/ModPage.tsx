@@ -10,6 +10,7 @@ import { Toggle } from '../components/Toggle'
 import { ModImage } from '../components/Visuals'
 import { PopularityFacts } from '../components/Popularity'
 import { Extras } from '../components/Extras'
+import { CommentsSection } from '../components/Comments'
 
 /** Release notes from GitHub are markdown; show them as clean text (never as HTML). */
 /** "GitHub" for github.com, otherwise the site's own name (git.gtahub.st). */
@@ -239,6 +240,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
               <p className="pre">{plain(tr(shown.changelog, lang))}</p>
             </section>
           )}
+          <CommentsSection mod={mod} />
         </div>
         <aside className="panel trust-panel" aria-label={t('mod.trust')}>
           <h2>{t('mod.trust')}</h2>

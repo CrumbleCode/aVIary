@@ -363,19 +363,27 @@ export const api = {
 
 // Comments: mirrored Rust shapes (aviary-core comments.rs) and topic-key helpers (comments.ts).
 export type { ModTopicSource } from './comments'
+export type { CommentViewer, ModTopicIdentity, SourceIdentity } from './comments'
 export {
   MAX_BODY_CHARS,
   MAX_REPORT_NOTE_CHARS,
   PAGE_DEFAULT,
   PAGE_MAX,
+  canEditComment,
+  canReportComment,
+  commentErrorKey,
   cursorForLast,
+  draftState,
   encodeSegment,
   githubTopicKey,
   normalizeBody,
   normalizeTopic,
   officialTopicKey,
+  parseGithubSlug,
   registryTopicKey,
+  topicForMod,
   topicKeyFor,
+  topicSourceForMod,
   validateEmail,
   validatePassword,
   validateReport,

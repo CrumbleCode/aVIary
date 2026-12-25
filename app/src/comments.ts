@@ -180,3 +180,125 @@ export function cursorForLast(comments: { created_at: string; id: string }[]): C
   const last = comments[comments.length - 1]
   return last ? { created_at: last.created_at, id: last.id } : null
 }
+
+// ---------------------------------------------------------------------------
+// UI-facing pure helpers: topic derivation per mod source, composer state and
+// comment ownership/error mapping. No Tauri or React here so node tests cover them.
+// ---------------------------------------------------------------------------
+
+export interface ModTopicIdentity {
+  source_id: string
+  source_name: string
+  entry: { id: string }
+}
+
+export interface SourceIdentity {
+  id: string
+  kind: string
+  detail: string
+}
+
+/** Parses "github.com/owner/repo", "https://github.com/owner/repo" or "owner/repo". */
+export function parseGithubSlug(value: string): { owner: string; repo: string } | null {
+  let text = value.trim()
+  text = text.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/^github\.com\//i, '')
+  text = text.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
+  const parts = text.split('/').filter(Boolean)
+  if (parts.length !== 2) return null
+  const [owner, repo] = parts
+  const segment = /^[A-Za-z0-9._-]+$/
+  if (!segment.test(owner) || !segment.test(repo)) return null
+  if (owner === '.' || owner === '..' || repo === '.' || repo === '..') return null
+  return { owner, repo }
+}
+
+/**
+ * Maps a catalog mod to the backend's source-qualified topic identity. Official mods use their
+ * entry id; registry mods use the configured source id plus the entry id; GitHub mods use the
+ * repo's owner/repo (authoritative source detail first, then the source name). The helper falls
+ * back safely when the sources list has not loaded yet because github source ids start with `gh-`
+ * and their names and details both carry `owner/repo`.
+ */
+export function topicSourceForMod(
+  mod: ModTopicIdentity,
+  sources: readonly SourceIdentity[] = [],
+): ModTopicSource {
+  if (mod.source_id === 'official') return { kind: 'official', entryId: mod.entry.id }
+  const source = sources.find((s) => s.id === mod.source_id)
+  if (source?.kind === 'github') {
+    const slug = parseGithubSlug(source.detail) ?? parseGithubSlug(mod.source_name)
+    if (slug) return { kind: 'github', owner: slug.owner, repo: slug.repo }
+  }
+  if (source && (source.kind === 'registry' || source.kind === 'registry_signed')) {
+    return { kind: 'registry', source: mod.source_id, entryId: mod.entry.id }
+  }
+  if (mod.source_id.startsWith('gh-')) {
+    const slug = parseGithubSlug(mod.source_name)
+    if (slug) return { kind: 'github', owner: slug.owner, repo: slug.repo }
+  }
+  return { kind: 'registry', source: mod.source_id, entryId: mod.entry.id }
+}
+
+/** Topic key for a mod's comments section, or null when the mod identity cannot form a valid key. */
+export function topicForMod(
+  mod: ModTopicIdentity,
+  sources: readonly SourceIdentity[] = [],
+): string | null {
+  try {
+    return topicKeyFor(topicSourceForMod(mod, sources))
+  } catch {
+    return null
+  }
+}
+
+export interface CommentDraftState {
+  /** Unicode code points, matching the Rust/Postgres limit. */
+  length: number
+  remaining: number
+  empty: boolean
+  over: boolean
+}
+
+export function draftState(text: string): CommentDraftState {
+  const length = [...text].length
+  return {
+    length,
+    remaining: MAX_BODY_CHARS - length,
+    empty: text.trim().length === 0,
+    over: length > MAX_BODY_CHARS,
+  }
+}
+
+export interface CommentViewer {
+  signed_in: boolean
+  profile: { user_id: string } | null
+}
+
+/** Edit/delete controls appear only on the viewer's own comments. */
+export function canEditComment(viewer: CommentViewer, comment: { author_id: string }): boolean {
+  return viewer.signed_in && viewer.profile !== null && viewer.profile.user_id === comment.author_id
+}
+
+/** Any signed-in user can report a comment. */
+export function canReportComment(viewer: CommentViewer): boolean {
+  return viewer.signed_in && viewer.profile !== null
+}
+
+export const COMMENT_ERROR_KINDS = [
+  'comments_not_configured',
+  'auth',
+  'mfa_required',
+  'forbidden',
+  'not_found',
+  'conflict',
+  'rate_limited',
+  'invalid',
+  'network',
+  'other',
+] as const
+
+/** i18n key for a comments error kind; unknown kinds fall back to comments.errors.other. */
+export function commentErrorKey(kind: string): string {
+  const known = (COMMENT_ERROR_KINDS as readonly string[]).includes(kind) ? kind : 'other'
+  return `comments.errors.${known}`
+}
