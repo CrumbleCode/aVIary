@@ -85,7 +85,10 @@
   "discoverTabs": {
     "tabs": "Open tabs",
     "browse": "Browse",
-    "close": "Close {{name}}"
+    "close": "Close {{name}}",
+    "closeTab": "Close tab",
+    "reopen": "Reopen closed tab",
+    "noClosed": "No recently closed tabs"
   },
   "categories": {
     "all": "All",

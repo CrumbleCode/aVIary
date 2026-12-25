@@ -85,7 +85,10 @@
   "discoverTabs": {
     "tabs": "Open tabbladen",
     "browse": "Ontdekken",
-    "close": "{{name}} sluiten"
+    "close": "{{name}} sluiten",
+    "closeTab": "Tabblad sluiten",
+    "reopen": "Gesloten tabblad opnieuw openen",
+    "noClosed": "Geen onlangs gesloten tabbladen"
   },
   "categories": {
     "all": "Alles",

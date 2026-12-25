@@ -20,6 +20,7 @@ import {
   closeTab,
   initialDiscoverSession,
   openModTab,
+  reopenClosedTab,
   type DiscoverSession,
 } from './discoverTabs'
 import { DiscoverWorkspace } from './screens/DiscoverWorkspace'
@@ -225,6 +226,7 @@ function Shell() {
             }}
             onActivate={(id) => setDiscover((s) => activateTab(s, id))}
             onClose={(id) => setDiscover((s) => closeTab(s, id))}
+            onReopen={(key) => setDiscover((s) => reopenClosedTab(s, key))}
           />
           {view.name === 'mymods' && (
             <MyMods

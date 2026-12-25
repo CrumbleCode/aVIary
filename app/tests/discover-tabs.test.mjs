@@ -2,12 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BROWSE_TAB_ID,
+  CLOSED_TAB_HISTORY_LIMIT,
   activateBrowse,
   activateTab,
   closeTab,
   initialDiscoverSession,
   modTabId,
   openModTab,
+  reopenClosedTab,
   stepTab,
 } from '../src/discoverTabs.ts'
 
@@ -106,4 +108,49 @@ test('keyboard stepping wraps around and supports Home/End', () => {
   assert.equal(stepTab(s, ids[0], 'last'), ids[ids.length - 1])
   s = activateTab(s, ids[0])
   assert.equal(s.active, BROWSE_TAB_ID)
+})
+
+test('starts with empty session-only closed-tab history', () => {
+  assert.deepEqual(initialDiscoverSession.closed, [])
+})
+
+test('closing pushes mod tabs most-recent first, including inactive tabs', () => {
+  let s = openModTab(openModTab(initialDiscoverSession, 'a'), 'b')
+  s = closeTab(s, modTabId('a'))
+  s = closeTab(s, modTabId('b'))
+  assert.deepEqual(s.closed, ['b', 'a'])
+  assert.equal(s.active, BROWSE_TAB_ID)
+  assert.equal(closeTab(s, BROWSE_TAB_ID), s, 'Browse does not enter history')
+})
+
+test('closed-tab history is capped at ten entries', () => {
+  let s = initialDiscoverSession
+  for (let i = 0; i < CLOSED_TAB_HISTORY_LIMIT + 2; i += 1) s = openModTab(s, `mod-${i}`)
+  for (let i = 0; i < CLOSED_TAB_HISTORY_LIMIT + 2; i += 1) s = closeTab(s, modTabId(`mod-${i}`))
+  assert.equal(s.closed.length, CLOSED_TAB_HISTORY_LIMIT)
+  assert.deepEqual(
+    s.closed,
+    Array.from({ length: CLOSED_TAB_HISTORY_LIMIT }, (_, i) => `mod-${CLOSED_TAB_HISTORY_LIMIT + 1 - i}`),
+  )
+})
+
+test('reopening a specific closed tab activates it and removes only that entry', () => {
+  let original = openModTab(openModTab(openModTab(initialDiscoverSession, 'a'), 'b'), 'c')
+  original = closeTab(closeTab(original, modTabId('c')), modTabId('b'))
+  assert.deepEqual(original.closed, ['b', 'c'])
+  const s = reopenClosedTab(original, 'c')
+  assert.equal(s.active, modTabId('c'))
+  assert.deepEqual(s.closed, ['b'])
+  assert.deepEqual(original.closed, ['b', 'c'], 'input is not mutated')
+  assert.equal(reopenClosedTab(s, 'missing'), s, 'unknown entries are ignored')
+})
+
+test('opening a mod again deduplicates its closed history entry', () => {
+  let s = closeTab(openModTab(initialDiscoverSession, 'a'), modTabId('a'))
+  s = openModTab(s, 'a')
+  assert.deepEqual(s.closed, [], 'normal open removes the stale entry')
+  s = closeTab(s, modTabId('a'))
+  s = reopenClosedTab(s, 'a')
+  s = closeTab(s, modTabId('a'))
+  assert.deepEqual(s.closed, ['a'], 'close/reopen cycles never accumulate duplicates')
 })
