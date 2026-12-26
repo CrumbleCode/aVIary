@@ -58,7 +58,9 @@
       "name": "VODKA",
       "family": "larp",
       "exe": [
-        "vodka.exe"
+        "vodka.exe",
+        "vodka*.exe",
+        "!*launcher*.exe"
       ],
       "mods_dirs": [
         "{exe}/mods"
