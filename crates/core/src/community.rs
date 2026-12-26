@@ -402,7 +402,7 @@ mod tests {
         assert!(
             matches!(c.vote("eatme", "vodka", None, Some(false)), Err(Error::Community(k)) if k == "slow_down")
         );
-        assert_eq!(c.load().votes["eatme"]["vodka"], true);
+        assert!(c.load().votes["eatme"]["vodka"]);
         c.vote("eatme", "vodka", None, None).unwrap();
         assert!(c.load().votes.is_empty());
         let voter = c.load().voter;
