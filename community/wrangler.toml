@@ -1,0 +1,20 @@
+name = "aviary-community"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# After `npx wrangler d1 create aviary-community`: put its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "aviary-community"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+# Request logs would hold visitors' addresses. For a short look at problems: npx wrangler tail
+[observability]
+enabled = false

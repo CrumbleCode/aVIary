@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
+use aviary_core::community::{Community, Me};
 use aviary_core::config::{ImportChoice, Origin, SourceConfig, SourceKind};
 use aviary_core::detect::{self, Detected};
 use aviary_core::engine::{InstallPlan, PlannedMod, Report};
@@ -56,6 +57,8 @@ struct App {
     extra_stop: Arc<AtomicBool>,
     /// An extra is being set up (one at a time).
     extra_busy: AtomicBool,
+    /// Comments and votes; `None` in a version without them.
+    community: Option<Community>,
 }
 
 /// The aviary:// links among command-line arguments (Windows passes the clicked link as one).
@@ -1060,6 +1063,125 @@ async fn diagnostics(app: AppState<'_>) -> Res<String> {
     .await
 }
 
+// ---------- Comments and votes ----------
+
+/// Runs a call to the comments service off the UI thread.
+async fn community<T: Send + 'static>(
+    app: AppState<'_>,
+    f: impl FnOnce(&Community) -> aviary_core::Result<T> + Send + 'static,
+) -> Res<T> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let c = app
+            .community
+            .as_ref()
+            .ok_or_else(|| aviary_core::Error::Community("offline".into()))?;
+        Ok(f(c)?)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct CommunityState {
+    /// Whether this version of aVIary has comments at all.
+    on: bool,
+    me: Option<Me>,
+}
+
+#[tauri::command]
+async fn community_state(app: AppState<'_>) -> Res<CommunityState> {
+    let app = app.inner().clone();
+    blocking(move || {
+        Ok(CommunityState {
+            on: app.community.is_some(),
+            me: app.community.as_ref().and_then(Community::me),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn community_read(
+    app: AppState<'_>,
+    mod_id: String,
+    before: Option<u64>,
+) -> Res<serde_json::Value> {
+    community(app, move |c| c.read(&mod_id, before)).await
+}
+
+#[tauri::command]
+async fn community_write(
+    app: AppState<'_>,
+    mod_id: String,
+    body: String,
+    build: Option<String>,
+    version: Option<String>,
+) -> Res<serde_json::Value> {
+    community(app, move |c| {
+        c.write(&mod_id, &body, build.as_deref(), version.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn community_remove(app: AppState<'_>, id: u64) -> Res<()> {
+    community(app, move |c| c.remove(id)).await
+}
+
+#[tauri::command]
+async fn community_report(app: AppState<'_>, id: u64) -> Res<()> {
+    community(app, move |c| c.report(id)).await
+}
+
+#[tauri::command]
+async fn community_vote(
+    app: AppState<'_>,
+    mod_id: String,
+    build: String,
+    version: Option<String>,
+    works: Option<bool>,
+) -> Res<()> {
+    community(app, move |c| {
+        c.vote(&mod_id, &build, version.as_deref(), works)
+    })
+    .await
+}
+
+/// Opens the sign-in page in the player's browser.
+#[tauri::command]
+async fn community_login(handle: AppHandle, app: AppState<'_>, provider: String) -> Res<()> {
+    let url = community(app, move |c| c.login(&provider)).await?;
+    handle
+        .opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| UiError::from(e.to_string()))
+}
+
+#[tauri::command]
+async fn community_finish(app: AppState<'_>, code: String) -> Res<Me> {
+    community(app, move |c| c.finish(&code)).await
+}
+
+#[tauri::command]
+async fn community_logout(app: AppState<'_>) -> Res<()> {
+    community(app, |c| c.logout()).await
+}
+
+#[tauri::command]
+async fn community_forget(app: AppState<'_>) -> Res<()> {
+    community(app, |c| c.forget()).await
+}
+
+#[tauri::command]
+async fn community_review(app: AppState<'_>) -> Res<serde_json::Value> {
+    community(app, |c| c.review()).await
+}
+
+#[tauri::command]
+async fn community_decide(app: AppState<'_>, id: u64, show: bool, ban: bool) -> Res<()> {
+    community(app, move |c| c.decide(id, show, ban)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let session = match Session::open() {
@@ -1070,6 +1192,7 @@ pub fn run() {
         }
     };
     let logs = session.dirs.logs();
+    let community = Community::open(&session.dirs.home);
     let state = Arc::new(App {
         session: Mutex::new(session),
         catalog: Mutex::new(None),
@@ -1077,6 +1200,7 @@ pub fn run() {
         links: Mutex::new(links_in(&std::env::args().collect::<Vec<_>>())),
         extra_stop: Arc::new(AtomicBool::new(false)),
         extra_busy: AtomicBool::new(false),
+        community,
     });
 
     tauri::Builder::default()
@@ -1134,6 +1258,18 @@ pub fn run() {
             uninstall,
             launch_program,
             take_links,
+            community_state,
+            community_read,
+            community_write,
+            community_remove,
+            community_report,
+            community_vote,
+            community_login,
+            community_finish,
+            community_logout,
+            community_forget,
+            community_review,
+            community_decide,
             set_pinned,
             mod_lists,
             save_list,

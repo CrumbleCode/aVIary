@@ -72,6 +72,14 @@ function Shell() {
         const l = parseLink(raw)
         if (!l) setNotice(t('links.bad'))
         else if (l.kind === 'mod') setView({ name: 'mod', key: l.id, from: 'discover' })
+        else if (l.kind === 'login')
+          api
+            .communityFinish(l.code)
+            .catch(() => setNotice(t('community.no.sign_in')))
+            .finally(() => {
+              void qc.invalidateQueries({ queryKey: keys.community })
+              void qc.invalidateQueries({ queryKey: keys.comments })
+            })
         else {
           setImportText(l.text)
           setView({ name: 'mymods' })
@@ -81,7 +89,7 @@ function Shell() {
     void api.takeLinks().then(handle)
     const un = listen('links', () => void api.takeLinks().then(handle))
     return () => void un.then((f) => f())
-  }, [t])
+  }, [t, qc])
 
   // Every page opens where the player left it: back from a mod, the list is still at that mod.
   const content = useRef<HTMLElement>(null)
