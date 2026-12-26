@@ -6,6 +6,7 @@
   "nav": {
     "discover": "Discover",
     "mymods": "My mods",
+    "guides": "Guides",
     "settings": "Settings",
     "play": "Play",
     "playWithoutMods": "Play without mods",
@@ -93,6 +94,15 @@
     "tools": "Tools",
     "characters": "Characters"
   },
+  "guides": {
+    "title": "How to use your mods",
+    "intro": "What each mod you installed does and which keys it uses.",
+    "off": "Switched off",
+    "none": "The maker gave no explanation. The mod works by itself, or look at its page.",
+    "keys": "Keys",
+    "open": "To the mod",
+    "empty": "You have no mods yet. Install one and you will find here how to use it."
+  },
   "mod": {
     "howToUse": "How do you use it?",
     "needs": "What else is needed",
@@ -107,6 +117,8 @@
     "license": "License: {{license}}",
     "downloads": "{{count}} downloads",
     "viewOnGithub": "View on {{host}}",
+    "report": "Report a problem to the maker",
+    "reportHelp": "Opens the maker's page on {{host}}. You need an account there to write something.",
     "version": "Version",
     "turnOff": "Turn off",
     "turnOn": "Turn on",
