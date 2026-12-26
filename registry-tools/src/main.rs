@@ -590,6 +590,40 @@ fn takes_prereleases(base: &ModVersion, releases: &[GhRelease]) -> bool {
             .is_some_and(|t| releases.iter().any(|r| r.prerelease && r.tag_name == t))
 }
 
+/// Whether the number in a mod's release tag says which mod it is, not which version: "homes-2" and
+/// "homes-3" can be two mods. Two signs: the entry has several versions under one tag, or another
+/// entry of the same repository uses tags of the same style and shares none of them. (Mods that come
+/// out together in one release do share their tags.)
+fn tag_names_mod<'a>(m: &ModEntry, others: impl IntoIterator<Item = &'a ModEntry>) -> bool {
+    let tags = |m: &ModEntry| -> Vec<String> {
+        m.versions
+            .iter()
+            .filter_map(|v| tag_of(&v.asset.url))
+            .collect()
+    };
+    let mine = tags(m);
+    let once: std::collections::HashSet<&String> = mine.iter().collect();
+    if once.len() < mine.len() {
+        return true;
+    }
+    let repo = |m: &ModEntry| {
+        m.homepage
+            .trim_end_matches('/')
+            .trim_end_matches(".git")
+            .to_lowercase()
+    };
+    others
+        .into_iter()
+        .filter(|o| o.id != m.id && repo(o) == repo(m))
+        .any(|o| {
+            let theirs = tags(o);
+            let style = |t: &String| split_tag(t).0;
+            mine.iter()
+                .any(|t| theirs.iter().any(|x| style(x) == style(t)))
+                && !mine.iter().any(|t| theirs.contains(t))
+        })
+}
+
 /// See `Cmd::Versions`.
 fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
     let reg = load_registry(dir)?;
@@ -662,6 +696,27 @@ fn versions_cmd(dir: &Path, only: Option<&str>, max: usize) -> Res<()> {
             .unwrap_or_default();
         let bare_versions = !base_prefix.is_empty()
             && tag_of(&base.asset.url).is_some_and(|t| split_tag(&t).1 == strip(&base.version));
+        // The tags tell mods apart, not versions: only a curator knows which release is whose.
+        if tag_names_mod(m, reg.mods.iter().map(|(_, o)| o)) {
+            let listed = |r: &GhRelease| {
+                reg.mods.iter().flat_map(|(_, o)| &o.versions).any(|v| {
+                    r.assets
+                        .iter()
+                        .any(|a| a.browser_download_url == v.asset.url)
+                })
+            };
+            for rel in releases
+                .iter()
+                .filter(|r| !r.draft && (base_pre || !r.prerelease))
+                .filter(|r| split_tag(&r.tag_name).0 == base_prefix && !listed(r))
+            {
+                println!(
+                    "{} {}: new release needs a curator (the number in its tag may name another mod)",
+                    m.id, rel.tag_name
+                );
+            }
+            continue;
+        }
         let mut entry = m.clone();
         let mut added = vec![];
         let mut seen_newer = false;
@@ -1929,6 +1984,51 @@ mod tests {
             tag_of("https://github.com/o/r/archive/refs/tags/v1.4.zip").as_deref(),
             Some("v1.4")
         );
+    }
+
+    #[test]
+    fn a_number_that_names_the_mod_is_not_a_version() {
+        let entry = |id: &str, repo: &str, tags: &[(&str, &str)]| -> ModEntry {
+            serde_json::from_value(serde_json::json!({
+                "schema": 1, "id": id, "name": id, "author": "o",
+                "homepage": format!("https://github.com/{repo}"),
+                "summary": {"en": "x"},
+                "versions": tags.iter().map(|(tag, version)| serde_json::json!({
+                    "version": version,
+                    "asset": {
+                        "url": format!("https://github.com/{repo}/releases/download/{tag}/{id}-{version}.zip"),
+                        "sha256": "0".repeat(64),
+                        "size": 1
+                    },
+                    "install": [{"from": "a.asi", "to": "{mods}/"}]
+                })).collect::<Vec<_>>()
+            }))
+            .unwrap()
+        };
+        // Two extensions of one repository, each under its own tag.
+        let two = entry("homes-2", "o/r", &[("homes-2", "1.2.0")]);
+        let three = entry("homes-3", "O/R", &[("homes-3", "1.0.0")]);
+        assert!(tag_names_mod(&two, [&two, &three]));
+        assert!(tag_names_mod(&three, [&two, &three]));
+        // Alone in the registry, but with two versions under one tag.
+        let again = entry(
+            "homes-2",
+            "o/r",
+            &[("homes-2", "1.2.0"), ("homes-2", "1.1.0")],
+        );
+        assert!(tag_names_mod(&again, [&again]));
+        // Mods that come out together share their releases, also when one of them started later.
+        let a = entry(
+            "a",
+            "o/r",
+            &[("build-2", "build-2"), ("build-1", "build-1")],
+        );
+        let b = entry("b", "o/r", &[("build-2", "build-2")]);
+        assert!(!tag_names_mod(&a, [&a, &b]) && !tag_names_mod(&b, [&a, &b]));
+        // Other styles, other repositories and a mod on its own: the number is a version.
+        let main = entry("main", "o/r", &[("v1.0", "1.0"), ("v1.1", "1.1")]);
+        let other = entry("other", "o/x", &[("v2.0", "2.0")]);
+        assert!(!tag_names_mod(&main, [&main, &two, &other]));
     }
 
     #[test]
