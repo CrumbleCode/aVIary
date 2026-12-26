@@ -425,6 +425,13 @@ mod tests {
                 "bandaid",
             ),
             (
+                // Its launcher makes larp.exe out of the player's own game at the first start.
+                "Anachronic-1.0.1",
+                &["Anachronic.exe", "bin/hustler.exe", "bin/larp.exe"],
+                "bin/larp.exe",
+                "anachronic",
+            ),
+            (
                 "VIctorySuspect",
                 &["versions/v2.1.0/victory-suspect.exe"],
                 "versions/v2.1.0/victory-suspect.exe",

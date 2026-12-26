@@ -573,6 +573,33 @@
         "repo": "dasidk/bandaid"
       },
       "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "anachronic",
+      "name": "Anachronic",
+      "family": "larp",
+      "exe": [
+        "larp.exe"
+      ],
+      "mods_dirs": [
+        "{root}/mods",
+        "{exe}/mods"
+      ],
+      "processes": [
+        "larp.exe",
+        "hustler.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/Anachronic.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "../Anachronic.exe"
+        ],
+        "repo": "LITH/anachronic"
+      },
+      "no_mods_env": "LARP_NO_MODS"
     }
   ]
 }

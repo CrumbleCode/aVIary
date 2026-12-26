@@ -3,11 +3,11 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
-# After `npx wrangler d1 create aviary-community`: put its id here.
+# Not a secret: it only works with a sign-in to the Cloudflare account that owns it.
 [[d1_databases]]
 binding = "DB"
 database_name = "aviary-community"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "6bce2ffc-fd49-4be4-9835-f350e7256542"
 
 [ai]
 binding = "AI"
