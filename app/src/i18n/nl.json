@@ -6,6 +6,7 @@
   "nav": {
     "discover": "Ontdekken",
     "mymods": "Mijn mods",
+    "guides": "Handleidingen",
     "settings": "Instellingen",
     "play": "Spelen",
     "playWithoutMods": "Spelen zonder mods",
@@ -93,6 +94,15 @@
     "tools": "Hulpmiddelen",
     "characters": "Personages"
   },
+  "guides": {
+    "title": "Zo gebruik je je mods",
+    "intro": "Wat elke mod die je installeerde doet en welke toetsen hij gebruikt.",
+    "off": "Uitgezet",
+    "none": "De maker gaf geen uitleg mee. De mod werkt vanzelf, of kijk op zijn pagina.",
+    "keys": "Toetsen",
+    "open": "Naar de mod",
+    "empty": "Je hebt nog geen mods. Installeer er een en je vindt hier hoe je hem gebruikt."
+  },
   "mod": {
     "howToUse": "Hoe gebruik je het?",
     "needs": "Wat is er nog nodig",
@@ -107,6 +117,8 @@
     "license": "Licentie: {{license}}",
     "downloads": "{{count}} keer gedownload",
     "viewOnGithub": "Bekijken op {{host}}",
+    "report": "Meld een probleem aan de maker",
+    "reportHelp": "Opent de pagina van de maker op {{host}}. Om iets te schrijven heb je daar een account nodig.",
     "version": "Versie",
     "turnOff": "Uitzetten",
     "turnOn": "Aanzetten",

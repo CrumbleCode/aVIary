@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link2, ArrowLeft, BookOpen, Download, ExternalLink, History, Play, Puzzle, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
+import { Link2, ArrowLeft, BookOpen, Download, ExternalLink, History, MessageCircleWarning, Play, Puzzle, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { api, compareVersions, latestVersion, tr } from '../api'
 import { buildName, modFit, modStatus, useCatalog, useInstalled, useRefresh } from '../hooks/data'
 import { useFlow } from '../flow/context'
-import { modLink } from '../links'
+import { issuesPage, modLink } from '../links'
 import { TrustBadges } from './Discover'
 import { Toggle } from '../components/Toggle'
 import { ModImage } from '../components/Visuals'
@@ -60,6 +60,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   if (!mod) return <div className="page">{back}</div>
 
   const e = mod.entry
+  const issues = issuesPage(e.homepage)
   const v = latestVersion(e)
   const status = modStatus(mod, installed.data)
   const choices = e.versions.filter((x) => x.available !== false).sort((a, b) => compareVersions(b.version, a.version))
@@ -294,6 +295,18 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
             {t('mod.viewOnGithub', { host: hostLabel(e.homepage) })}
             <ExternalLink size={15} />
           </button>
+          {issues && (
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ width: '100%' }}
+              title={t('mod.reportHelp', { host: hostLabel(issues) })}
+              onClick={() => void api.openLink(issues)}
+            >
+              <MessageCircleWarning size={15} />
+              {t('mod.report')}
+            </button>
+          )}
           {mod.source_id === 'official' && (
             <button
               type="button"

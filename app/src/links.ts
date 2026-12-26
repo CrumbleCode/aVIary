@@ -20,6 +20,15 @@ export function parseLink(raw: string): AppLink | null {
 /** The https page that hands a link to the app (GitHub and Reddit do not open aviary:// links). */
 export const LINK_PAGE = 'https://aviary.at/open/'
 
+/**
+ * Where a player can report a problem with a mod: the issues page of its own repository.
+ * Null when the mod's page is not a repository on a host that has one.
+ */
+export function issuesPage(homepage: string): string | null {
+  const m = /^https:\/\/(github\.com|git\.gtahub\.st)\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i.exec(homepage)
+  return m ? `https://${m[1].toLowerCase()}/${m[2]}/${m[3]}/issues` : null
+}
+
 export const modLink = (id: string) => `${LINK_PAGE}?mod=${encodeURIComponent(id)}`
 /** Takes the short code: the long one makes links that browsers and Discord cut off. */
 export const listLink = (short: string) => `${LINK_PAGE}?list=${encodeURIComponent(short)}`

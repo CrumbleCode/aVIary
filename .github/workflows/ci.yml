@@ -31,6 +31,7 @@ jobs:
         run: |
           npm ci
           npm run lint
+          npm test
           npm run build
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

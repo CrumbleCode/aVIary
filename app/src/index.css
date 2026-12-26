@@ -302,6 +302,14 @@ button.choice:hover .choice-cta { color: var(--accent-text); }
 .dialog-actions:empty { display: none; }
 .how-to { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border-left: 3px solid var(--accent); margin: 8px 0; }
 .how-to p { margin: 4px 0 0; color: var(--text); }
+.guides-list { display: grid; gap: 14px; max-width: 860px; }
+.guides-list .panel { margin: 0; }
+.guide-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
+.guide-head h2 { margin: 0; }
+.guide-head .btn-link { margin-left: auto; }
+.guide.off h2, .guide.off > p { color: var(--text-3); }
+.guide-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+.guide-keys kbd { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 600; }
 .progress { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; margin-top: 12px; }
 .progress div { height: 100%; background: var(--accent); box-shadow: 0 0 12px var(--accent-glow); transition: width 0.2s; }
 
