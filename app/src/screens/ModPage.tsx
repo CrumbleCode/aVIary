@@ -9,6 +9,7 @@ import { TrustBadges } from './Discover'
 import { Toggle } from '../components/Toggle'
 import { ModImage } from '../components/Visuals'
 import { PopularityFacts } from '../components/Popularity'
+import { Community, CommunityChip } from '../components/Community'
 import { Extras } from '../components/Extras'
 
 /** Release notes from GitHub are markdown; show them as clean text (never as HTML). */
@@ -89,6 +90,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
           {tr(e.summary, lang)} <span className="muted">· {t('discover.by', { author: e.author })}</span>
         </p>
         <TrustBadges mod={mod} buildId={installed.data?.build_id} build={build} />
+        {mod.source_id === 'official' && <CommunityChip modId={e.id} buildId={installed.data?.build_id} build={build} />}
         {fit.fit === 'likely' && <p className="fit-note">{t('fit.likelyHelp', { via: fit.via, build })}</p>}
         {fit.fit === 'broken' && <p className="fit-note">{t('fit.brokenHelp', { build })}</p>}
         {v?.installer && !im && <p className="fit-note">{t('mod.installerNote')}</p>}
@@ -229,6 +231,9 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
             <div className="lightbox" role="dialog" aria-modal="true" onClick={() => setBig(null)} onKeyDown={(ev) => ev.key === 'Escape' && setBig(null)} tabIndex={-1} ref={(el) => el?.focus()}>
               <img src={big} alt="" />
             </div>
+          )}
+          {mod.source_id === 'official' && (
+            <Community modId={e.id} version={im?.version ?? v?.version} build={build} buildId={installed.data?.build_id} installed={!!im} />
           )}
           {shown?.changelog && tr(shown.changelog, lang) && (
             <section className="panel">

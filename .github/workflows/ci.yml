@@ -33,6 +33,9 @@ jobs:
           npm run lint
           npm test
           npm run build
+      - name: Test the comments service
+        working-directory: community
+        run: npm test
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

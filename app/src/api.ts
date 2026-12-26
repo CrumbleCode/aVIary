@@ -273,6 +273,37 @@ export interface SourceView {
 }
 
 /** What a failed command returns. `kind` picks the message and button in the UI. */
+export type SignInSite = 'github' | 'discord' | 'fluxer'
+
+export interface CommunityState {
+  /** Whether this version of aVIary has comments and votes. */
+  on: boolean
+  me: { name: string; provider: string; admin: boolean } | null
+}
+
+export interface ModComment {
+  id: number
+  name: string
+  provider: string
+  body: string
+  build: string | null
+  version: string | null
+  at: number
+  mine?: boolean
+}
+
+export interface ModCommunity {
+  /** Per build. */
+  votes: Record<string, { yes: number; no: number }>
+  my_votes: Record<string, boolean>
+  comments: ModComment[]
+  /** All visible comments, not only this page. */
+  total: number
+  more: boolean
+}
+
+export type ReviewComment = ModComment & { mod: string; hidden: boolean; reports: number }
+
 export interface UiError {
   kind: string
   detail: string
@@ -315,6 +346,20 @@ export const api = {
   previousVersion: (key: string) => invoke<string | null>('previous_version', { key }),
   uninstall: (key: string, cascade = false) => invoke<Report>('uninstall', { key, cascade }),
   setPinned: (key: string, pinned: boolean) => invoke<void>('set_pinned', { key, pinned }),
+  communityState: () => invoke<CommunityState>('community_state'),
+  communityRead: (modId: string, before?: number) => invoke<ModCommunity>('community_read', { modId, before: before ?? null }),
+  communityWrite: (modId: string, body: string, build?: string, version?: string) =>
+    invoke<ModComment>('community_write', { modId, body, build: build ?? null, version: version ?? null }),
+  communityRemove: (id: number) => invoke<void>('community_remove', { id }),
+  communityReport: (id: number) => invoke<void>('community_report', { id }),
+  communityVote: (modId: string, build: string, version: string | undefined, works: boolean | null) =>
+    invoke<void>('community_vote', { modId, build, version: version ?? null, works }),
+  communityLogin: (provider: SignInSite) => invoke<void>('community_login', { provider }),
+  communityFinish: (code: string) => invoke<{ name: string }>('community_finish', { code }),
+  communityLogout: () => invoke<void>('community_logout'),
+  communityForget: () => invoke<void>('community_forget'),
+  communityReview: () => invoke<{ comments: ReviewComment[] }>('community_review'),
+  communityDecide: (id: number, show: boolean, ban: boolean) => invoke<void>('community_decide', { id, show, ban }),
   takeLinks: () => invoke<string[]>('take_links'),
   modLists: () => invoke<ListsView>('mod_lists'),
   saveList: (name: string, mods?: string[]) => invoke<ListsView>('save_list', { name, mods: mods ?? null }),

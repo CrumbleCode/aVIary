@@ -9,6 +9,7 @@
 pub mod americas;
 pub mod archive;
 pub mod catalog;
+pub mod community;
 pub mod compat;
 pub mod config;
 pub mod crypto;

@@ -5,6 +5,7 @@ import { api, toUiError, type Boot, type SourceView, type UiError } from '../api
 import wordmark from '../assets/brand/wordmark.png'
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
+import { CommunitySettings } from '../components/Community'
 import { Dialog } from '../components/Dialog'
 import { keys } from '../hooks/data'
 import { useAppUpdate } from '../update/context'
@@ -127,6 +128,7 @@ export function Settings({ boot, onAddGame }: { boot: Boot; onAddGame: () => voi
         </div>
       </section>
 
+      <CommunitySettings />
       <Sources />
       <Updates version={boot.version} />
       <Storage lang={i18n.language} />

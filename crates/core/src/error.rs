@@ -12,6 +12,9 @@ pub enum Error {
     HashMismatch { expected: String, actual: String },
     #[error("download has the wrong size: expected {expected} bytes, got {actual}")]
     SizeMismatch { expected: u64, actual: u64 },
+    /// The comments service said no; the text is its own short name for why.
+    #[error("comments: {0}")]
+    Community(String),
     #[error("the mod list's signature is missing or wrong")]
     BadSignature,
     #[error("unsafe archive: {0}")]
@@ -51,6 +54,7 @@ impl Error {
             Error::GameRunning(_) => "game_running",
             Error::Network(_) => "network",
             Error::HashMismatch { .. } | Error::SizeMismatch { .. } => "download_corrupt",
+            Error::Community(_) => "community",
             Error::BadSignature => "bad_signature",
             Error::UnsafeArchive(_) => "unsafe_archive",
             Error::Invalid(_) => "invalid",
