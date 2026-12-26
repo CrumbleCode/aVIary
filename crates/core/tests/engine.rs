@@ -310,6 +310,83 @@ impl World {
 fn noop(_: u64, _: Option<u64>) {}
 
 #[test]
+fn vodka_continued_keeps_the_profile_on_an_in_place_upgrade() {
+    use aviary_core::session::Session;
+    let mut w = World::new("vodka");
+    let dir = w.install.exe_dir();
+    w.install.mods_dir = Some(dir.join("custom-mods"));
+    w.install.version = Some("0.9.2".into());
+    let open = || {
+        Session::open_at(
+            w.engine.dirs.home.clone(),
+            w.engine.http.clone(),
+            w.probe.clone(),
+        )
+        .unwrap()
+    };
+    let mut s = open();
+    let id = s.config.upsert_install(w.install.clone());
+    s.save().unwrap();
+    let builds = s.builds_offline();
+    let t = s.target(&builds, None).unwrap();
+    s.engine
+        .install(t, &w.catalog, "kerosene", Some("0.10.1"), &noop)
+        .unwrap();
+    let settings = t.roots().mods.join("Kerosene/settings.json");
+    fs::write(&settings, b"mine").unwrap();
+    let state = s.engine.state(t).unwrap();
+    assert!(!state.backups.is_empty());
+
+    // The update replaces the two programs. Mods and the other build in the folder stay put.
+    let exe = dir.join("vodka-continued.exe");
+    let launcher = dir.join("vodka-continued-launcher.exe");
+    fs::write(&exe, b"continued").unwrap();
+    fs::write(&launcher, b"launcher").unwrap();
+    fs::write(dir.join("darner.exe"), b"unrelated").unwrap();
+    assert_eq!(open().install(None).unwrap().exe, w.install.exe);
+    fs::remove_file(&w.install.exe).unwrap();
+    let before = snapshot(&dir);
+    // Re-selecting in the open session and restarting with the old config both work.
+    let d = s
+        .resolve_folder(&dir)
+        .into_iter()
+        .find(|d| d.exe == exe)
+        .unwrap();
+    assert_eq!(s.add_detected(&d, Origin::Manual, None, None), id);
+    assert_eq!(s.install(None).unwrap().exe, exe);
+
+    let mut s = open();
+    let i = s.install(None).unwrap();
+    assert_eq!(i.exe, exe);
+    assert_eq!(i.label, "MyBuild");
+    assert_eq!(i.version, None);
+    assert_eq!(i.mods_dir, w.install.mods_dir);
+    assert_eq!(s.add_detected(&d, Origin::Scan, None, None), id);
+    assert_eq!(s.config.installs.len(), 1);
+    s.save().unwrap();
+
+    let s = open();
+    let builds = s.builds_offline();
+    let t = s.target(&builds, None).unwrap();
+    assert_eq!(t.install.id, id);
+    assert_eq!(t.build.id, "vodka-continued");
+    assert_eq!(s.play_target(t), Some(launcher));
+    assert!(t.build.processes.contains(&"vodka-continued.exe".into()));
+    assert_eq!(s.engine.state(t).unwrap(), state);
+    assert_eq!(snapshot(&dir), before);
+    assert_eq!(
+        fs::read(t.roots().mods.join("Kerosene/settings.json")).unwrap(),
+        b"mine"
+    );
+
+    s.engine.uninstall(t, "kerosene", false).unwrap();
+    assert_eq!(
+        fs::read(dir.join("xinput1_4.dll")).unwrap(),
+        b"someone else's loader"
+    );
+}
+
+#[test]
 fn full_cycle_leaves_folder_byte_for_byte() {
     let w = World::new("larpcity");
     let build = w.build();
