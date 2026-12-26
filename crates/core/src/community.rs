@@ -20,7 +20,7 @@ use crate::config::write_json_atomic;
 use crate::error::{Error, Result};
 
 /// Where the service runs. `None`: aVIary shows no comments and no votes.
-const SERVICE: Option<&str> = None;
+const SERVICE: Option<&str> = Some("https://aviary-community.aviary-mods.workers.dev");
 
 const PROVIDERS: [&str; 3] = ["github", "discord", "fluxer"];
 const MAX_ANSWER: u64 = 1 << 20;
