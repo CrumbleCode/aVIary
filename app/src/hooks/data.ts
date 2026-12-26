@@ -12,6 +12,7 @@ export const keys = {
   community: ['community'] as const,
   comments: ['comments'] as const,
   review: ['review'] as const,
+  sites: ['sites'] as const,
 }
 
 export function useBoot() {

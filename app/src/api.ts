@@ -354,6 +354,7 @@ export const api = {
   communityReport: (id: number) => invoke<void>('community_report', { id }),
   communityVote: (modId: string, build: string, version: string | undefined, works: boolean | null) =>
     invoke<void>('community_vote', { modId, build, version: version ?? null, works }),
+  communityProviders: () => invoke<string[]>('community_providers'),
   communityLogin: (provider: SignInSite) => invoke<void>('community_login', { provider }),
   communityFinish: (code: string) => invoke<{ name: string }>('community_finish', { code }),
   communityLogout: () => invoke<void>('community_logout'),
