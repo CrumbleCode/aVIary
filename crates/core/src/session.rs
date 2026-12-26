@@ -42,12 +42,32 @@ impl Session {
         Ok(s)
     }
 
-    /// Corrects installs saved under another fork with the same exe name, e.g. larp-more-better added
-    /// as LarpCity before aVIary could tell them apart. The install keeps its id, so its mods stay.
+    /// Re-identifies forks and known in-place upgrades. Keep the install id so its mods stay.
     fn refine_builds(&mut self) {
         let builds = self.builds_offline();
+        // The in-place VODKA update renames both programs. Never merge two profiles
+        // or pick another build (e.g. Darner) just because it shares this folder.
+        let claimed: Vec<_> = self
+            .config
+            .installs
+            .iter()
+            .filter(|i| i.build_id == "vodka-continued")
+            .map(|i| Install::id_for(&i.exe))
+            .collect();
         for i in &mut self.config.installs {
-            let Some(d) = detect::identify(&i.exe, &builds) else {
+            let Some(d) = detect::identify(&i.exe, &builds).or_else(|| {
+                if i.build_id != "vodka"
+                    || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
+                    || i.exe.try_exists().ok()?
+                {
+                    return None;
+                }
+                let next = i.exe.with_file_name("vodka-continued.exe");
+                if claimed.contains(&Install::id_for(&next)) {
+                    return None;
+                }
+                detect::identify(&next, &builds).filter(|d| d.build_id == "vodka-continued")
+            }) else {
                 continue;
             };
             let Some(old) = builds.iter().find(|b| b.id == i.build_id) else {
@@ -58,6 +78,10 @@ impl Session {
             }
             if i.label == detect::label_for(&i.exe, old) {
                 i.label = d.label;
+            }
+            if i.exe != d.exe {
+                i.exe = d.exe;
+                i.version = None;
             }
             i.build_id = d.build_id;
         }
@@ -136,8 +160,21 @@ impl Session {
         mods_dir: Option<PathBuf>,
         version: Option<String>,
     ) -> String {
+        let id = Install::id_for(&d.exe);
+        if d.build_id == "vodka-continued" {
+            // The update may have happened while aVIary was open. Re-selecting the
+            // folder must reuse the original id and its settings on every scan.
+            self.refine_builds();
+            if let Some(i) =
+                self.config.installs.iter().find(|i| {
+                    i.id != id && i.build_id == d.build_id && Install::id_for(&i.exe) == id
+                })
+            {
+                return i.id.clone();
+            }
+        }
         let install = Install {
-            id: Install::id_for(&d.exe),
+            id,
             build_id: d.build_id.clone(),
             exe: d.exe.clone(),
             label: d.label.clone(),
@@ -248,6 +285,33 @@ mod tests {
             s.play_target(s.target(&builds, None).unwrap()),
             Some(root.join("larp-launcher.exe"))
         );
+    }
+
+    #[test]
+    fn a_separate_continued_profile_never_takes_over_vodka() {
+        let t = tempfile::tempdir().unwrap();
+        let open = || {
+            Session::open_at(
+                t.path().join("home"),
+                Arc::new(Net::new().unwrap()),
+                Arc::new(SystemProbe),
+            )
+            .unwrap()
+        };
+        let mut s = open();
+        let builds = s.builds_offline();
+        let mut add = |name: &str| {
+            let path = t.path().join(name);
+            fs::write(&path, b"program").unwrap();
+            let d = detect::identify(&path, &builds).unwrap();
+            s.add_detected(&d, Origin::Manual, None, None)
+        };
+        let old = add("vodka.exe");
+        let new = add("vodka-continued.exe");
+        assert_ne!(old, new);
+        s.save().unwrap();
+        fs::remove_file(t.path().join("vodka.exe")).unwrap();
+        assert_eq!(open().config.installs, s.config.installs);
     }
 
     #[test]

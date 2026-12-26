@@ -74,6 +74,26 @@
       "no_mods_env": "LARP_NO_MODS"
     },
     {
+      "id": "vodka-continued",
+      "name": "Vodka Continued",
+      "family": "larp",
+      "exe": [
+        "vodka-continued.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "vodka-continued.exe",
+        "vodka-continued-launcher.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/vodka-continued-launcher.exe"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
       "id": "clancy",
       "name": "Clancy",
       "exe": [
