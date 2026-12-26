@@ -20,3 +20,5 @@ Thumbs.db
 .idea/
 # Logs
 *.log
+community/.wrangler/
+community/.dev.vars
