@@ -126,8 +126,17 @@ function keysOf(env: Env, p: ProviderId): { id: string; secret: string } {
     discord: [env.DISCORD_ID, env.DISCORD_SECRET],
     fluxer: [env.FLUXER_ID, env.FLUXER_SECRET],
   }[p]
-  if (!id || !secret) throw new Refused(404, 'provider_off')
+  // Discord's Public Key stands right beside its Client Secret and is easily copied instead.
+  const publicKey = p === 'discord' && /^[0-9a-f]{64}$/i.test(secret ?? '')
+  if (!id || !secret || publicKey) throw new Refused(404, 'provider_off')
   return { id, secret }
+}
+function ready(env: Env, p: ProviderId): boolean {
+  try {
+    return !!keysOf(env, p)
+  } catch {
+    return false
+  }
 }
 const redirectOf = (url: URL, p: ProviderId) => `${url.origin}/login/${p}/callback`
 
@@ -420,7 +429,7 @@ async function route(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(await sha(token)).run()
     return json({ ok: true })
   }
-  if (on === 'GET providers') return json({ providers: (['github', 'discord', 'fluxer'] as const).filter((p) => env[`${p.toUpperCase()}_ID` as 'GITHUB_ID'] && env[`${p.toUpperCase()}_SECRET` as 'GITHUB_SECRET']) })
+  if (on === 'GET providers') return json({ providers: (['github', 'discord', 'fluxer'] as const).filter((p) => ready(env, p)) })
   throw new Refused(404, 'not_found')
 }
 

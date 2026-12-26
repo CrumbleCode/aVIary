@@ -440,6 +440,7 @@ function SignIn() {
   const why = useWhy()
   const [at, setAt] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const sites = useQuery({ queryKey: keys.sites, queryFn: api.communityProviders, staleTime: 10 * 60_000, retry: 1 })
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -475,7 +476,7 @@ function SignIn() {
             </button>
           </p>
           <div className="cm-sites">
-            {SITES.map((s) => (
+            {SITES.filter((s) => sites.data?.includes(s.id)).map((s) => (
               <button key={s.id} type="button" className="btn-secondary" onClick={() => go(s)}>
                 <SiteIcon site={s.id} size={17} />
                 {s.name}
@@ -484,7 +485,7 @@ function SignIn() {
           </div>
         </>
       )}
-      {error && <Problem>{error}</Problem>}
+      {(error || sites.isError) && <Problem>{error ?? why(sites.error)}</Problem>}
     </div>
   )
 }

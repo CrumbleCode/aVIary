@@ -2,6 +2,8 @@ name = "aviary-community"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
+# A deploy leaves what was filled in on the dashboard alone.
+keep_vars = true
 
 # Not a secret: it only works with a sign-in to the Cloudflare account that owns it.
 [[d1_databases]]

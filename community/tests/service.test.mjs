@@ -106,6 +106,15 @@ test('signing in: an account of today has to wait', async () => {
   assert.match((await setup().signIn('fluxer')).page, /very new/)
 })
 
+test('a site without its right keys is not offered', async () => {
+  const s = setup()
+  assert.deepEqual((await s.call('GET', '/v1/providers')).data.providers, ['github', 'discord', 'fluxer'])
+  s.env.DISCORD_SECRET = 'a1'.repeat(32) // the Public Key
+  delete s.env.FLUXER_SECRET
+  assert.deepEqual((await s.call('GET', '/v1/providers')).data.providers, ['github'])
+  assert.equal((await s.call('GET', `/login/discord?challenge=${'a'.repeat(43)}`)).data.error, 'provider_off')
+})
+
 test('a comment shows at once, for everybody, and its writer can remove it', async () => {
   const s = setup()
   const { token } = await s.signIn()

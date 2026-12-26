@@ -1147,6 +1147,11 @@ async fn community_vote(
     .await
 }
 
+#[tauri::command]
+async fn community_providers(app: AppState<'_>) -> Res<Vec<String>> {
+    community(app, |c| c.providers()).await
+}
+
 /// Opens the sign-in page in the player's browser.
 #[tauri::command]
 async fn community_login(handle: AppHandle, app: AppState<'_>, provider: String) -> Res<()> {
@@ -1264,6 +1269,7 @@ pub fn run() {
             community_remove,
             community_report,
             community_vote,
+            community_providers,
             community_login,
             community_finish,
             community_logout,

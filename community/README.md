@@ -36,12 +36,11 @@ npm test                                   # needs Node 24 or newer, nothing to 
    - GitHub: Settings > Developer settings > OAuth Apps, `<address>/login/github/callback`
    - Discord: discord.com/developers/applications > OAuth2, `<address>/login/discord/callback`
    - Fluxer: User settings > Applications, `<address>/login/fluxer/callback`
-6. Store the keys; each command asks for the value:
-   ```
-   npx wrangler secret put HASH_KEY         # any long random text; never change it afterwards
-   npx wrangler secret put GITHUB_ID        # and GITHUB_SECRET, DISCORD_ID, DISCORD_SECRET,
-                                            # FLUXER_ID, FLUXER_SECRET
-   ```
+6. Store the keys: `npx wrangler secret put <NAME>` asks for the value, or use the dashboard (Workers >
+   aviary-community > Settings > Variables and Secrets), **type Secret, not Text**. The names are `HASH_KEY`
+   (any long random text; never change it afterwards), `GITHUB_ID`, `GITHUB_SECRET`, `DISCORD_ID`,
+   `DISCORD_SECRET`, `FLUXER_ID` and `FLUXER_SECRET`. At Discord the secret is the **Client Secret** on the
+   OAuth2 page (32 characters), not the Public Key (64). A site without keys is refused with `provider_off`.
 7. Put the address in `SERVICE` in `crates/core/src/community.rs` and release aVIary.
 8. Sign in once in aVIary, then make yourself moderator:
    ```

@@ -20,7 +20,7 @@ use crate::config::write_json_atomic;
 use crate::error::{Error, Result};
 
 /// Where the service runs. `None`: aVIary shows no comments and no votes.
-const SERVICE: Option<&str> = None;
+const SERVICE: Option<&str> = Some("https://aviary-community.aviary-mods.workers.dev");
 
 const PROVIDERS: [&str; 3] = ["github", "discord", "fluxer"];
 const MAX_ANSWER: u64 = 1 << 20;
@@ -227,6 +227,18 @@ impl Community {
         })
     }
 
+    /// The sites the service can sign players in with right now.
+    pub fn providers(&self) -> Result<Vec<String>> {
+        let v = self.call(reqwest::Method::GET, "/v1/providers", None)?;
+        let all = v["providers"].as_array().cloned().unwrap_or_default();
+        Ok(all
+            .iter()
+            .filter_map(|p| p.as_str())
+            .filter(|p| PROVIDERS.contains(p))
+            .map(str::to_string)
+            .collect())
+    }
+
     /// The page to open in the browser to sign in.
     pub fn login(&self, provider: &str) -> Result<String> {
         if !PROVIDERS.contains(&provider) {
@@ -416,6 +428,14 @@ mod tests {
                 == 3
         );
         assert!(c.read("../me", None).is_err());
+    }
+
+    #[test]
+    fn offers_only_sites_it_knows() {
+        let t = tempfile::tempdir().unwrap();
+        let (url, _) = service(vec![(200, r#"{"providers":["github","evil",3,"fluxer"]}"#)]);
+        let c = Community::at(&url, t.path()).unwrap();
+        assert_eq!(c.providers().unwrap(), ["github", "fluxer"]);
     }
 
     #[test]
