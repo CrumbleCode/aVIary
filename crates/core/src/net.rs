@@ -55,10 +55,14 @@ impl Net {
 }
 
 fn file_url_path(url: &str) -> Option<PathBuf> {
-    let rest = url
-        .strip_prefix("file:///")
-        .or_else(|| url.strip_prefix("file://"))?;
+    // `file:///C:/x` on Windows names a drive, not the root folder: the slash before `C:` goes.
+    // `file:///home/x` on Linux and macOS keeps it, or the path would be relative.
+    let rest = url.strip_prefix("file://")?;
     let decoded = rest.replace("%20", " ");
+    let decoded = match decoded.strip_prefix('/') {
+        Some(p) if p.as_bytes().get(1) == Some(&b':') => p.to_string(),
+        _ => decoded,
+    };
     Some(PathBuf::from(decoded))
 }
 
@@ -175,5 +179,33 @@ impl Http for Net {
         out.sync_all()
             .ctx(|| format!("writing {}", dest.display()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_path_survives_its_file_url() {
+        let path = std::env::temp_dir()
+            .join("aviary net test with space")
+            .join("zips")
+            .join("k2.zip");
+        let url = file_url(&path);
+        assert!(url.starts_with("file:///"), "{url}");
+        assert_eq!(file_url_path(&url), Some(path));
+    }
+
+    #[test]
+    fn a_windows_drive_path_is_read_from_its_file_url() {
+        assert_eq!(
+            file_url_path("file:///C:/Users/someone/zips/k2.zip"),
+            Some(PathBuf::from("C:/Users/someone/zips/k2.zip"))
+        );
+        assert_eq!(
+            file_url_path("file:///C:/Program%20Files/x.zip"),
+            Some(PathBuf::from("C:/Program Files/x.zip"))
+        );
     }
 }

@@ -39,3 +39,17 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # The desktop shell (Tauri) only builds on Windows. The engine, the CLI and the registry tools
+  # build everywhere; running their tests on Linux keeps them that way.
+  rust-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p aviary-core -p aviary-cli -p registry-tools --all-targets --locked -- -D warnings
+      - run: cargo test -p aviary-core -p aviary-cli -p registry-tools --locked
