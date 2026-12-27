@@ -5,6 +5,7 @@
   },
   "nav": {
     "discover": "Ontdekken",
+    "favorites": "Favorieten",
     "mymods": "Mijn mods",
     "guides": "Handleidingen",
     "settings": "Instellingen",
@@ -391,7 +392,7 @@
     "rising": "Stijgt snel",
     "new": "Nieuw",
     "quiet": "Nog weinig gebruikt",
-    "explain": "Op basis van GitHub: downloads, sterren en forks. Voor mods buiten GitHub: de cijfers van de site waar ze staan.",
+    "explain": "Op basis van GitHub: downloads, sterren en forks, en de favorieten in aVIary. Voor mods buiten GitHub: de cijfers van de site waar ze staan.",
     "stars": "{{n}} sterren",
     "downloads": "{{n}} downloads",
     "likes": "{{n}} likes",
@@ -399,6 +400,19 @@
     "forksLabel": "Forks",
     "onSite": "Op {{site}}",
     "externalHelp": "Cijfers van {{site}}, nagekeken op {{date}}."
+  },
+  "favorites": {
+    "title": "Favorieten",
+    "intro": "De mods die je een ster gaf, de nieuwste eerst.",
+    "empty": "Nog geen favorieten. Klik op de ster van een mod om hem hier te bewaren.",
+    "one": "Favoriet",
+    "isOne": "In favorieten",
+    "add": "Toevoegen aan je favorieten",
+    "remove": "Uit je favorieten halen",
+    "there": "Ook een ster op {{host}}",
+    "thereHelp": "Opent de pagina van deze mod op {{host}}. Klik daar op Star om de maker te bedanken.",
+    "sum": "{{there}} op {{host}} + {{here}} in aVIary",
+    "lost": "Niet meer in de lijst"
   },
   "lists": {
     "title": "Modlijst",

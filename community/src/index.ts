@@ -1,5 +1,5 @@
-// aVIary's comments and "works / does not work" votes. A Cloudflare Worker with a D1 database.
-// Reading needs no account. Writing needs a sign-in with GitHub, Discord or Fluxer. Voting needs none.
+// aVIary's comments, "works / does not work" votes and favourites. A Cloudflare Worker with a D1 database.
+// Reading needs no account. Writing needs a sign-in with GitHub, Discord or Fluxer. Voting and favourites need none.
 
 import { judge, MODEL, type Ai } from './moderate.ts'
 import { authorizeUrl, isProvider, whoIs, type ProviderId } from './providers.ts'
@@ -325,9 +325,17 @@ async function report(req: Request, env: Env, id: number): Promise<Response> {
 
 // ---------- Votes ----------
 
+/** The connection of today as a keyed hash. A home has one IPv6 network, not one address. */
+async function connection(req: Request, env: Env, now: number): Promise<string> {
+  const ip = req.headers.get('cf-connecting-ip') ?? ''
+  const net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip
+  return keyed(env, `net:${new Date(now).toISOString().slice(0, 10)}:${net}`)
+}
+const isVoter = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{20,64}$/.test(v)
+
 async function vote(req: Request, env: Env, mod: string): Promise<Response> {
   const b = await body(req)
-  if (!isBuildId(b.build) || typeof b.voter !== 'string' || !/^[\w-]{20,64}$/.test(b.voter)) throw new Refused(400, 'bad_request')
+  if (!isBuildId(b.build) || !isVoter(b.voter)) throw new Refused(400, 'bad_request')
   if (b.works !== true && b.works !== false && b.works !== null) throw new Refused(400, 'bad_request')
   const voter = await keyed(env, `voter:${b.voter}`)
   if (b.works === null) {
@@ -335,10 +343,7 @@ async function vote(req: Request, env: Env, mod: string): Promise<Response> {
     return json({ votes: await votesOf(env, mod) })
   }
   const now = Date.now()
-  // A home has one IPv6 network, not one address.
-  const ip = req.headers.get('cf-connecting-ip') ?? ''
-  const net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip
-  const who = await keyed(env, `net:${new Date(now).toISOString().slice(0, 10)}:${net}`)
+  const who = await connection(req, env, now)
   const known = await env.DB.prepare('SELECT 1 AS n FROM votes WHERE mod = ? AND build = ? AND voter = ?').bind(mod, b.build, voter).first()
   if (!known) {
     const used = await env.DB.prepare('SELECT COUNT(*) AS day, COALESCE(SUM(mod = ?), 0) AS here FROM vote_log WHERE who = ? AND at > ?')
@@ -353,6 +358,45 @@ async function vote(req: Request, env: Env, mod: string): Promise<Response> {
     ...(known ? [] : [env.DB.prepare('INSERT INTO vote_log (who, mod, at) VALUES (?, ?, ?)').bind(who, mod, now)]),
   ])
   return json({ votes: await votesOf(env, mod) })
+}
+
+// ---------- Favourites ----------
+
+async function favorite(req: Request, env: Env, mod: string): Promise<Response> {
+  const b = await body(req)
+  if (!isVoter(b.voter) || typeof b.on !== 'boolean') throw new Refused(400, 'bad_request')
+  const voter = await keyed(env, `voter:${b.voter}`)
+  const now = Date.now()
+  const change: Statement[] = []
+  if (b.on) {
+    const who = await connection(req, env, now)
+    // Giving, taking back and giving again by one player counts once.
+    const used = await env.DB.prepare('SELECT COUNT(*) AS day, COALESCE(SUM(mod = ?1 AND voter <> ?2), 0) AS here FROM favorite_log WHERE who = ?3')
+      .bind(mod, voter, who)
+      .first<{ day: number; here: number }>()
+    if (used!.here >= 4 || used!.day >= 300) throw new Refused(429, 'slow_down')
+    change.push(
+      env.DB.prepare('INSERT OR IGNORE INTO favorite_log (who, mod, voter, at) VALUES (?, ?, ?, ?)').bind(who, mod, voter, now),
+      env.DB.prepare('INSERT OR IGNORE INTO favorites (mod, voter, created) VALUES (?, ?, ?)').bind(mod, voter, now),
+    )
+  } else change.push(env.DB.prepare('DELETE FROM favorites WHERE mod = ? AND voter = ?').bind(mod, voter))
+  change.push(env.DB.prepare('INSERT OR REPLACE INTO favorite_totals (mod, n) SELECT ?1, COUNT(*) FROM favorites WHERE mod = ?1').bind(mod))
+  await env.DB.batch(change)
+  return json({ count: await count(env.DB.prepare('SELECT n FROM favorite_totals WHERE mod = ?').bind(mod)), at: now })
+}
+
+/** How many favourites every mod has, up to ten minutes old. */
+async function favorites(env: Env): Promise<Response> {
+  const row = await env.DB.prepare('SELECT body, at FROM favorite_list WHERE id = 1').first<{ body: string; at: number }>()
+  return json({ counts: JSON.parse(row?.body ?? '{}'), at: row?.at ?? 0 })
+}
+
+async function listFavorites(env: Env, now: number): Promise<void> {
+  const { results } = await env.DB.prepare('SELECT mod, n FROM favorite_totals WHERE n > 0 ORDER BY n DESC LIMIT 5000').all<{ mod: string; n: number }>()
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR REPLACE INTO favorite_list (id, body, at) VALUES (1, ?, ?)').bind(JSON.stringify(Object.fromEntries(results.map((r) => [r.mod, r.n]))), now),
+    env.DB.prepare('DELETE FROM favorite_log WHERE at < ?').bind(now - DAY),
+  ])
 }
 
 // ---------- The person who decides ----------
@@ -412,12 +456,14 @@ async function route(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     if (req.method === 'GET' && !d) return read(req, url, env, c)
     if (req.method === 'POST' && d === 'comments') return write(req, env, ctx, c)
     if (req.method === 'POST' && d === 'vote') return vote(req, env, c)
+    if (req.method === 'POST' && d === 'favorite') return favorite(req, env, c)
   }
   const id = /^\d{1,15}$/.test(c ?? '') ? Number(c) : 0
   if (on === 'DELETE comments' && id) return remove(req, env, id)
   if (on === 'POST comments' && id && d === 'report') return report(req, env, id)
   if (on === 'GET review' && !c) return reviewList(req, env)
   if (on === 'POST review' && id) return decide(req, env, id)
+  if (on === 'GET favorites') return favorites(env)
   if (on === 'POST session') return session(req, env)
   if (on === 'GET me') {
     const u = await signedIn(req, env)
@@ -444,9 +490,10 @@ export default {
     }
   },
 
-  /** Every ten minutes: comments the model has not looked at yet, and what has run out. */
+  /** Every ten minutes: comments the model has not looked at yet, what has run out, and the list of favourites. */
   async scheduled(_: unknown, env: Env, ctx: Ctx): Promise<void> {
     const now = Date.now()
+    ctx.waitUntil(listFavorites(env, now))
     const { results } = await env.DB.prepare('SELECT id, body FROM comments WHERE checked = 0 AND created < ? ORDER BY id LIMIT 15')
       .bind(now - 2 * MIN)
       .all<{ id: number; body: string }>()

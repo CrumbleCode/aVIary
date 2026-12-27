@@ -74,3 +74,34 @@ CREATE TABLE IF NOT EXISTS vote_log (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS vote_log_who ON vote_log(who, at);
+
+-- Favourites. `voter` is the same keyed hash as for votes: one copy of aVIary, one favourite per mod.
+CREATE TABLE IF NOT EXISTS favorites (
+  mod TEXT NOT NULL,
+  voter TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY (mod, voter)
+);
+
+-- How many favourites each mod has, so that nobody has to count them again.
+CREATE TABLE IF NOT EXISTS favorite_totals (
+  mod TEXT PRIMARY KEY,
+  n INTEGER NOT NULL
+);
+
+-- All totals as one text, written by the scheduled job: aVIary asks for it at every start, and this is one row.
+CREATE TABLE IF NOT EXISTS favorite_list (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  body TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+
+-- Which copies gave a favourite from one connection today, against ballot stuffing. Emptied by the scheduled job.
+CREATE TABLE IF NOT EXISTS favorite_log (
+  who TEXT NOT NULL,
+  mod TEXT NOT NULL,
+  voter TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (who, mod, voter)
+);
+CREATE INDEX IF NOT EXISTS favorite_log_at ON favorite_log(at);

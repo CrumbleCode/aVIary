@@ -1,4 +1,4 @@
-# Comments and votes
+# Comments, votes and favorites
 
 A small service for the comments and the "Works for me / Does not work" votes under mods in aVIary.
 It runs on Cloudflare's free plan (one Worker, one D1 database, Workers AI). When a daily limit is
@@ -6,7 +6,7 @@ reached it answers with an error until the next day; it does not start to cost m
 
 | | |
 |---|---|
-| Reading, voting | no account |
+| Reading, voting, favorites | no account |
 | Writing, reporting | signed in with GitHub, Discord or Fluxer |
 | Kept about a player | the name on that site, and a keyed hash of the account number |
 | Not kept | e-mail address, account number, IP address, tokens of those sites |
@@ -15,6 +15,13 @@ reached it answers with an error until the next day; it does not start to cost m
 else shows at once, and a language model looks at it within seconds (`src/moderate.ts`): it can only
 answer show, hide or unsure. What it hides or doubts, and what readers report, waits in aVIary under
 Settings for a moderator. Three reports hide a comment until then.
+
+**Favorites.** Each copy of aVIary counts once per mod, by the same random number as for votes. The scheduled
+job writes all totals into one row every ten minutes, because aVIary asks for them at every start and a free
+database has a daily limit on rows read. aVIary adds these numbers to the stars on GitHub. It does not give
+stars itself: GitHub allows that only with write access to all public repositories of the player.
+
+**After a change to `schema.sql`**, run step 3 again before the deploy; it only adds what is missing.
 
 **Signing in.** aVIary makes a secret and opens `/login/<site>?challenge=<hash of the secret>`. After the
 sign-in the browser opens `aviary://login/<code>`. The code works once, for five minutes, and only

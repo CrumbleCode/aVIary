@@ -7,6 +7,8 @@ import { EmptyIcon, Loading, ModImage } from '../components/Visuals'
 import { ErrorBox } from '../components/ErrorBox'
 import { buildName, keys, modFit, modStatus, popularity, unavailable, useCatalog, useInstalled } from '../hooks/data'
 import { PopularityLine } from '../components/Popularity'
+import { FavoriteButton } from '../components/Favorite'
+import { useListedCounts } from '../hooks/favorites'
 import { useFlow } from '../flow/context'
 
 const CATEGORIES = ['all', 'gameplay', 'characters', 'vehicles', 'music', 'camera', 'coop', 'menus', 'tools'] as const
@@ -26,6 +28,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const q = useDeferredValue(query.trim().toLowerCase())
   const lang = i18n.language
   const buildId = installed.data?.build_id
+  const favorites = useListedCounts()
 
   const { mods, hidden } = useMemo(() => {
     let hidden = 0
@@ -50,11 +53,11 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
       if (sort === 'updated') return released(b).localeCompare(released(a))
       const trust = (m: CatalogMod) => (m.trust === 'checked' ? 0 : m.trust === 'signed' ? 1 : 2)
       return (
-        popularity(b.entry).score - popularity(a.entry).score || trust(a) - trust(b) || a.entry.name.localeCompare(b.entry.name)
+        popularity(b.entry, favorites?.[b.key]).score - popularity(a.entry, favorites?.[a.key]).score || trust(a) - trust(b) || a.entry.name.localeCompare(b.entry.name)
       )
     })
     return { mods: sorted, hidden }
-  }, [catalog.data, q, cat, sort, lang, buildId, showAll])
+  }, [catalog.data, q, cat, sort, lang, buildId, showAll, favorites])
 
   if (catalog.isPending) return <Loading label={t('common.loading')} />
   if (catalog.isError) return <ErrorBox error={toUiError(catalog.error)} action={() => void catalog.refetch()} />
@@ -194,7 +197,7 @@ export function TrustBadges({ mod, buildId, build }: { mod: CatalogMod; buildId?
   )
 }
 
-function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed: Installed | null | undefined; build: string; onOpen: () => void }) {
+export function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed: Installed | null | undefined; build: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation()
   const flow = useFlow()
   const status = modStatus(mod, installed)
@@ -204,6 +207,7 @@ function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed
       <button type="button" className="card-open" onClick={onOpen} aria-label={mod.entry.name} tabIndex={-1}>
         <ModImage entry={mod.entry} className="card-img" lazy />
       </button>
+      <FavoriteButton mod={mod} look="card" />
       <div className="card-body">
         <h3>
           <button type="button" className="link-title" onClick={onOpen}>
@@ -215,7 +219,7 @@ function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed
         <TrustBadges mod={mod} buildId={installed?.build_id} build={build} />
       </div>
       <div className="card-foot">
-        <PopularityLine entry={mod.entry} />
+        <PopularityLine entry={mod.entry} modKey={mod.key} />
         {status === 'none' && !off && (
           <button type="button" className="btn-primary" onClick={() => flow.install(mod)}>
             {t('discover.install')}
