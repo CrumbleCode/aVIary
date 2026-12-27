@@ -13,6 +13,8 @@ export const keys = {
   comments: ['comments'] as const,
   review: ['review'] as const,
   sites: ['sites'] as const,
+  favorites: ['favorites'] as const,
+  favoriteCounts: ['favorites-count'] as const,
 }
 
 export function useBoot() {
@@ -114,13 +116,13 @@ export interface Popularity {
 
 /**
  * One popularity number from what we know: GitHub downloads, stars and forks, or the numbers of the
- * site a mod lives on (filled in by a curator). A star or fork weighs more than a download, because
+ * site a mod lives on (filled in by a curator), and the favourites in aVIary. A star, favourite or fork weighs more than a download, because
  * downloads also count updates.
  */
-export function popularity(e: ModEntry, now = Date.now()): Popularity {
+export function popularity(e: ModEntry, favorites = 0, now = Date.now()): Popularity {
   const ext = e.external_stats
   const downloads = e.downloads ?? ext?.downloads
-  const score = (downloads ?? 0) + 15 * (e.stars ?? 0) + 25 * (e.forks ?? 0) + 10 * (ext?.likes ?? 0)
+  const score = (downloads ?? 0) + 15 * ((e.stars ?? 0) + favorites) + 25 * (e.forks ?? 0) + 10 * (ext?.likes ?? 0)
   const since = e.repo_created ?? e.versions.map((v) => v.released).filter(Boolean).sort()[0]
   const ageDays = since ? Math.max(1, (now - Date.parse(since)) / 86_400_000) : 365
   let tier: PopTier = 'quiet'

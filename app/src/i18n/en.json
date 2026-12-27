@@ -5,6 +5,7 @@
   },
   "nav": {
     "discover": "Discover",
+    "favorites": "Favorites",
     "mymods": "My mods",
     "guides": "Guides",
     "settings": "Settings",
@@ -391,7 +392,7 @@
     "rising": "Rising fast",
     "new": "New",
     "quiet": "Not much used yet",
-    "explain": "From GitHub: downloads, stars and forks. For mods outside GitHub: the numbers of the site they live on.",
+    "explain": "From GitHub: downloads, stars and forks, and the favorites in aVIary. For mods outside GitHub: the numbers of the site they live on.",
     "stars": "{{n}} stars",
     "downloads": "{{n}} downloads",
     "likes": "{{n}} likes",
@@ -399,6 +400,19 @@
     "forksLabel": "Forks",
     "onSite": "On {{site}}",
     "externalHelp": "Numbers from {{site}}, checked on {{date}}."
+  },
+  "favorites": {
+    "title": "Favorites",
+    "intro": "The mods you gave a star, newest first.",
+    "empty": "No favorites yet. Click the star of a mod to keep it here.",
+    "one": "Favorite",
+    "isOne": "In favorites",
+    "add": "Add to your favorites",
+    "remove": "Remove from your favorites",
+    "there": "Star it on {{host}} too",
+    "thereHelp": "Opens the page of this mod on {{host}}. Click Star there to thank the maker.",
+    "sum": "{{there}} on {{host}} + {{here}} in aVIary",
+    "lost": "No longer in the list"
   },
   "lists": {
     "title": "Mod list",

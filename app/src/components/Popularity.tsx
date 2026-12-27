@@ -1,15 +1,15 @@
 import { useTranslation } from 'react-i18next'
 import { Download, GitFork, Star, TrendingUp } from 'lucide-react'
 import type { ModEntry } from '../api'
+import { hostLabel } from '../links'
+import { compact } from '../bytes'
 import { popularity } from '../hooks/data'
+import { useFavoriteCount } from '../hooks/favorites'
 
-const compact = (n: number, lang: string) =>
-  new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 }).format(n)
-
-/** The short popularity line on a mod card: a label when it stands out, then stars and downloads. */
-export function PopularityLine({ entry }: { entry: ModEntry }) {
+/** The short popularity line on a mod card: a label when it stands out, then downloads. The stars are on its star button. */
+export function PopularityLine({ entry, modKey }: { entry: ModEntry; modKey: string }) {
   const { t, i18n } = useTranslation()
-  const p = popularity(entry)
+  const p = popularity(entry, useFavoriteCount(modKey))
   const lang = i18n.language
   const showTier = p.tier === 'hot' || p.tier === 'popular' || p.tier === 'rising'
   return (
@@ -18,12 +18,6 @@ export function PopularityLine({ entry }: { entry: ModEntry }) {
         <span className={`pop-tier ${p.tier}`}>
           <TrendingUp size={12} />
           {t(`pop.${p.tier}`)}
-        </span>
-      )}
-      {p.stars != null && p.stars > 0 && (
-        <span className="pop-num" aria-label={t('pop.stars', { n: p.stars })}>
-          <Star size={12} />
-          {compact(p.stars, lang)}
         </span>
       )}
       {p.downloads != null ? (
@@ -42,9 +36,10 @@ export function PopularityLine({ entry }: { entry: ModEntry }) {
 }
 
 /** The popularity rows in the facts list of a mod page. */
-export function PopularityFacts({ entry }: { entry: ModEntry }) {
+export function PopularityFacts({ entry, modKey }: { entry: ModEntry; modKey: string }) {
   const { t, i18n } = useTranslation()
-  const p = popularity(entry)
+  const here = useFavoriteCount(modKey)
+  const p = popularity(entry, here)
   const lang = i18n.language
   const ext = p.external
   return (
@@ -53,12 +48,17 @@ export function PopularityFacts({ entry }: { entry: ModEntry }) {
         <span>{t('pop.title')}</span>
         <span title={t('pop.explain')}>{t(`pop.${p.tier}`)}</span>
       </li>
-      {p.stars != null && (
+      {(p.stars != null || here > 0) && (
         <li>
           <span>
             <Star size={13} /> {t('pop.starsLabel')}
           </span>
-          <span>{p.stars.toLocaleString(lang)}</span>
+          <span>
+            {((p.stars ?? 0) + here).toLocaleString(lang)}
+            {here > 0 && p.stars != null && (
+              <small className="fact-sum">{t('favorites.sum', { there: p.stars.toLocaleString(lang), here: here.toLocaleString(lang), host: hostLabel(entry.homepage) })}</small>
+            )}
+          </span>
         </li>
       )}
       {p.forks != null && p.forks > 0 && (

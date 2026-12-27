@@ -232,3 +232,37 @@ test('what a comment may look like', () => {
 test('only the first word of the model counts', () => {
   for (const [a, v] of [['SHOW', 'show'], [{ response: ' hide.' }, 'hide'], ['**UNSURE** because', 'unsure'], ['I would SHOW it', null], [{}, null], [null, null]]) assert.equal(parseVerdict(a), v)
 })
+
+test('favourites: one per player, counted, taken back, and listed by the scheduled job', async () => {
+  const s = setup()
+  const fav = (voter, on, mod = 'eatme', ip = '1.2.3.4') => s.call('POST', `/v1/mods/${mod}/favorite`, { data: { voter, on }, ip })
+  const [a, b] = ['a', 'b'].map((c) => c.repeat(30))
+  assert.deepEqual((await s.call('GET', '/v1/favorites')).data, { counts: {}, at: 0 })
+  assert.equal((await fav(a, true)).data.count, 1)
+  assert.equal((await fav(a, true)).data.count, 1)
+  assert.equal((await fav(b, true)).data.count, 2)
+  await fav(b, true, 'other')
+  await fav(b, false, 'other')
+  await s.cron()
+  const list = (await s.call('GET', '/v1/favorites')).data
+  assert.deepEqual(list.counts, { eatme: 2 })
+  assert.ok(list.at > 0)
+  assert.equal((await fav(a, false)).data.count, 1)
+  assert.equal((await fav(a, false)).data.count, 1)
+  assert.ok(!JSON.stringify(s.DB.raw.prepare('SELECT * FROM favorites').all()).includes(b), 'the random number itself is not kept')
+  for (const data of [{ voter: a }, { voter: 'x', on: true }, { on: true }]) assert.equal((await s.call('POST', '/v1/mods/eatme/favorite', { data })).status, 400)
+  assert.equal((await fav(a, true, 'Bad!')).status, 404)
+})
+
+test('favourites: changing your mind is free, many players on one connection are not', async () => {
+  const s = setup()
+  const fav = (voter, on, ip) => s.call('POST', '/v1/mods/eatme/favorite', { data: { voter, on }, ip })
+  for (let i = 0; i < 12; i++) assert.equal((await fav('a'.repeat(30), i % 2 === 0)).status, 200)
+  for (const c of 'bcd') assert.equal((await fav(c.repeat(30), true)).status, 200)
+  assert.equal((await fav('f'.repeat(30), true)).data.error, 'slow_down')
+  assert.equal((await fav('f'.repeat(30), true, '2a02:1:2:3::9')).status, 200)
+  assert.equal((await fav('b'.repeat(30), false)).data.count, 3)
+  s.DB.raw.prepare('UPDATE favorite_log SET at = 0').run()
+  await s.cron()
+  assert.equal(s.DB.raw.prepare('SELECT COUNT(*) AS n FROM favorite_log').get().n, 0)
+})

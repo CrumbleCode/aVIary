@@ -482,3 +482,17 @@ code.block { display: block; margin-top: 4px; word-break: break-all; }
 .gallery-item:hover img { transform: scale(1.03); }
 .lightbox { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 40px; background: rgba(0, 0, 0, 0.85); cursor: zoom-out; outline: none; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--radius-sm); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
+
+/* Favourites: an outlined star that fills up, so it does not depend on colour. */
+.fav-pill { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid rgb(255 255 255 / 0.16); background: rgb(10 12 17 / 0.72); backdrop-filter: blur(8px); color: #eef1f7; font-size: 13px; font-weight: 650; transition: background 0.15s, border-color 0.15s, transform 0.1s; }
+.fav-pill:hover { background: rgb(10 12 17 / 0.92); border-color: rgb(255 255 255 / 0.4); }
+.fav-pill:active { transform: scale(0.94); }
+.fav-pill svg, .fav-button svg { flex: none; transition: fill 0.15s; }
+.fav-pill.on svg, .fav-button.on svg { fill: currentColor; }
+.fav-pill.on { background: #eef1f7; border-color: rgb(10 12 17 / 0.55); box-shadow: 0 0 0 2px rgb(10 12 17 / 0.55); color: #0a0c11; }
+.fav-button.on { border-color: var(--text); }
+.fav-button .fav-count { padding-left: 10px; border-left: 1px solid var(--border-strong); color: var(--text-2); }
+.fav-count { font-variant-numeric: tabular-nums; }
+.fav-gone .card { opacity: 0.55; }
+.fav-lost { margin-top: 32px; }
+.fact-sum { display: block; color: var(--text-3); font-size: 12px; font-weight: 500; }

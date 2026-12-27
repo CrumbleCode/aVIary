@@ -9,3 +9,7 @@ export function bytes(n: number, lang: string): string {
   }
   return `${v.toLocaleString(lang, { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`
 }
+
+/** 1234 as "1.2K". */
+export const compact = (n: number, lang: string) =>
+  new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 }).format(n)

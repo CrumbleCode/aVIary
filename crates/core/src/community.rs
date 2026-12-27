@@ -1,6 +1,6 @@
-//! Comments and "works / does not work" votes under mods. The service is in `community/`.
+//! Comments, "works / does not work" votes and favourites. The service is in `community/`.
 //!
-//! Reading and voting need no account. For writing, the player signs in on the site of GitHub,
+//! Reading, voting and favourites need no account. For writing, the player signs in on the site of GitHub,
 //! Discord or Fluxer; the browser hands a one-time code back through `aviary://login/<code>`, which
 //! only works together with a secret that never left this program.
 
@@ -32,6 +32,20 @@ pub struct Me {
     pub provider: String,
     #[serde(default)]
     pub admin: bool,
+}
+
+/// The favourites of one mod, and when they were counted (ms).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FavoriteCount {
+    pub count: u64,
+    pub at: u64,
+}
+
+/// The favourites of all mods of the official list, and when they were counted (ms).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FavoriteCounts {
+    pub counts: BTreeMap<String, u64>,
+    pub at: u64,
 }
 
 /// `community.json` in aVIary's data folder.
@@ -84,7 +98,7 @@ impl Community {
         Self::at(&url, home)
     }
 
-    fn at(url: &str, home: &std::path::Path) -> Option<Self> {
+    pub(crate) fn at(url: &str, home: &std::path::Path) -> Option<Self> {
         let url = url.trim_end_matches('/').to_string();
         if !usable(&url) {
             return None;
@@ -198,6 +212,32 @@ impl Community {
         .map(drop)
     }
 
+    /// The random name of this copy of aVIary, made on first use.
+    fn voter(&self) -> Result<String> {
+        self.change(|s| {
+            if s.voter.is_empty() {
+                s.voter = secret();
+            }
+            s.voter.clone()
+        })
+    }
+
+    /// Counts this copy of aVIary among the favourites of a mod, or not anymore. Gives the new number.
+    pub fn favorite(&self, mod_id: &str, on: bool) -> Result<FavoriteCount> {
+        let v = self.call(
+            reqwest::Method::POST,
+            &format!("/v1/mods/{}/favorite", checked(mod_id)?),
+            Some(json!({"voter": self.voter()?, "on": on})),
+        )?;
+        serde_json::from_value(v).map_err(|_| Error::Community("busy".into()))
+    }
+
+    /// How many players have each mod among their favourites, up to ten minutes old.
+    pub fn favorites(&self) -> Result<FavoriteCounts> {
+        let v = self.call(reqwest::Method::GET, "/v1/favorites", None)?;
+        serde_json::from_value(v).map_err(|_| Error::Community("busy".into()))
+    }
+
     /// `works` `None` takes the vote back.
     pub fn vote(
         &self,
@@ -206,12 +246,7 @@ impl Community {
         version: Option<&str>,
         works: Option<bool>,
     ) -> Result<()> {
-        let voter = self.change(|s| {
-            if s.voter.is_empty() {
-                s.voter = secret();
-            }
-            s.voter.clone()
-        })?;
+        let voter = self.voter()?;
         self.call(
             reqwest::Method::POST,
             &format!("/v1/mods/{}/vote", checked(mod_id)?),
@@ -323,14 +358,14 @@ fn checked(mod_id: &str) -> Result<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
     use std::sync::Arc;
 
     /// Answers each request with the next canned answer and keeps what was asked.
-    fn service(answers: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    pub(crate) fn service(answers: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(vec![]));

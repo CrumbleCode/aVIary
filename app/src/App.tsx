@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff } from 'lucide-react'
+import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff, Star } from 'lucide-react'
 import { api, toUiError } from './api'
 import { Loading } from './components/Visuals'
 import { ErrorBox } from './components/ErrorBox'
@@ -13,8 +13,10 @@ import { useFlow } from './flow/context'
 import { listen } from '@tauri-apps/api/event'
 import { parseLink } from './links'
 import { keys, modStatus, useBoot, useCatalog, useInstalled } from './hooks/data'
+import { useFavorites } from './hooks/favorites'
 import { resolveLanguage, setLanguage } from './i18n'
 import { Discover } from './screens/Discover'
+import { Favorites } from './screens/Favorites'
 import { Guides } from './screens/Guides'
 import { ModPage } from './screens/ModPage'
 import { replacements } from './replaced'
@@ -22,7 +24,7 @@ import { MyMods } from './screens/MyMods'
 import { Settings } from './screens/Settings'
 import { Wizard } from './screens/Wizard'
 
-type Tab = 'discover' | 'mymods' | 'guides' | 'settings'
+type Tab = 'discover' | 'favorites' | 'mymods' | 'guides' | 'settings'
 type View = { name: Tab } | { name: 'mod'; key: string; from: Exclude<Tab, 'settings'> } | { name: 'addgame' }
 
 export default function App() {
@@ -103,6 +105,7 @@ function Shell() {
   const tab = view.name === 'mod' ? view.from : view.name
   const mods = Object.values(installed.data?.state.mods ?? {})
   const catalog = useCatalog(!!installed.data)
+  const stars = Object.keys(useFavorites().data ?? {}).length
   const successors = replacements(Object.keys(installed.data?.state.mods ?? {}), installed.data?.state.pinned ?? [], catalog.data?.mods ?? [])
   const updates = (catalog.data?.mods ?? []).filter((m) => modStatus(m, installed.data) === 'update' && !successors.has(m.key)).length + successors.size
   // Files placed by hand (e.g. a mod you are making yourself) count as well.
@@ -166,6 +169,7 @@ function Shell() {
 
   const items: { id: Tab; icon: typeof Compass; count?: number; updates?: number }[] = [
     { id: 'discover', icon: Compass },
+    { id: 'favorites', icon: Star, count: stars || undefined },
     { id: 'mymods', icon: Layers, count: mods.length || undefined, updates: updates || undefined },
     { id: 'guides', icon: BookOpen },
     { id: 'settings', icon: SettingsIcon },
@@ -235,6 +239,7 @@ function Shell() {
           <div hidden={view.name !== 'discover'}>
             <Discover query={query} onOpen={(key) => setView({ name: 'mod', key, from: 'discover' })} />
           </div>
+          {view.name === 'favorites' && <Favorites onOpen={(key) => setView({ name: 'mod', key, from: 'favorites' })} onDiscover={() => nav('discover')} />}
           {view.name === 'mymods' && (
             <MyMods
               onOpen={(key) => setView({ name: 'mod', key, from: 'mymods' })}

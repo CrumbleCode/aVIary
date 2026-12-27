@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
-use aviary_core::community::{Community, Me};
+use aviary_core::community::{Community, FavoriteCount, FavoriteCounts, Me};
 use aviary_core::config::{ImportChoice, Origin, SourceConfig, SourceKind};
 use aviary_core::detect::{self, Detected};
 use aviary_core::engine::{InstallPlan, PlannedMod, Report};
+use aviary_core::favorites::{Favorite, Favorites};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -59,6 +60,7 @@ struct App {
     extra_busy: AtomicBool,
     /// Comments and votes; `None` in a version without them.
     community: Option<Community>,
+    favorites: Favorites,
 }
 
 /// The aviary:// links among command-line arguments (Windows passes the clicked link as one).
@@ -1246,6 +1248,37 @@ async fn community_decide(app: AppState<'_>, id: u64, show: bool, ban: bool) -> 
     community(app, move |c| c.decide(id, show, ban)).await
 }
 
+// ---------- Favourites ----------
+
+type FavoriteList = std::collections::BTreeMap<String, Favorite>;
+
+#[tauri::command]
+async fn favorite_list(app: AppState<'_>) -> Res<FavoriteList> {
+    let app = app.inner().clone();
+    blocking(move || Ok(app.favorites.list())).await
+}
+
+#[tauri::command]
+async fn favorite_set(app: AppState<'_>, key: String, name: String, on: bool) -> Res<FavoriteList> {
+    let app = app.inner().clone();
+    blocking(move || Ok(app.favorites.set(&key, &name, on)?)).await
+}
+
+/// Tells the service about new favourites; gives the new numbers of those mods.
+#[tauri::command]
+async fn favorite_send(
+    app: AppState<'_>,
+) -> Res<std::collections::BTreeMap<String, FavoriteCount>> {
+    let all = app.inner().clone();
+    community(app, move |c| all.favorites.send(c)).await
+}
+
+#[tauri::command]
+async fn favorite_counts(app: AppState<'_>) -> Res<FavoriteCounts> {
+    let all = app.inner().clone();
+    community(app, move |c| all.favorites.counts(c)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = since_start();
@@ -1258,6 +1291,7 @@ pub fn run() {
     };
     let logs = session.dirs.logs();
     let community = Community::open(&session.dirs.home);
+    let favorites = Favorites::open(&session.dirs.home);
     let state = Arc::new(App {
         session: Mutex::new(session),
         catalog: Mutex::new(None),
@@ -1266,6 +1300,7 @@ pub fn run() {
         extra_stop: Arc::new(AtomicBool::new(false)),
         extra_busy: AtomicBool::new(false),
         community,
+        favorites,
     });
 
     tauri::Builder::default()
@@ -1337,6 +1372,10 @@ pub fn run() {
             community_forget,
             community_review,
             community_decide,
+            favorite_list,
+            favorite_set,
+            favorite_send,
+            favorite_counts,
             set_pinned,
             mod_lists,
             save_list,
