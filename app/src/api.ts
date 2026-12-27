@@ -336,6 +336,7 @@ export const api = {
   removeInstall: (id: string) => invoke<Boot>('remove_install', { id }),
   setActive: (id: string) => invoke<Boot>('set_active', { id }),
   catalog: (refresh = false) => invoke<Catalog>('catalog', { refresh }),
+  catalogCached: () => invoke<Catalog | null>('catalog_cached'),
   installed: () => invoke<Installed | null>('installed'),
   planInstall: (key: string, version?: string) => invoke<InstallPlan>('plan_install', { key, version: version ?? null }),
   apply: (steps: PlannedMod[], disableFirst: string[] = []) => invoke<Report>('apply', { steps, disableFirst }),

@@ -111,6 +111,12 @@ impl Session {
         )
     }
 
+    /// What is already known of the catalog, without the network: the official list as an earlier
+    /// run last accepted it. `None` before the first good load. Own sources come with [`Session::catalog`].
+    pub fn catalog_cached(&self) -> Option<Catalog> {
+        catalog::load_cached(&self.dirs, Some(&catalog::official_key()))
+    }
+
     /// Build definitions without going online (cached index, else built-in).
     pub fn builds_offline(&self) -> Vec<BuildDef> {
         let cached = self.dirs.cache().join("official-index.json");

@@ -5,8 +5,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
 use aviary_core::community::{Community, Me};
@@ -78,6 +78,12 @@ fn take_links(app: AppState<'_>) -> Vec<String> {
 
 type AppState<'a> = State<'a, Arc<App>>;
 
+/// Milliseconds since the process started: the start timings in the log are all from one clock.
+fn since_start() -> u128 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis()
+}
+
 /// Runs blocking work off the UI thread.
 async fn blocking<T, F>(f: F) -> Res<T>
 where
@@ -128,7 +134,9 @@ fn boot_info(s: &Session) -> Boot {
 #[tauri::command]
 async fn bootstrap(app: AppState<'_>) -> Res<Boot> {
     let app = app.inner().clone();
-    blocking(move || Ok(boot_info(&lock(&app.session)))).await
+    let boot = blocking(move || Ok(boot_info(&lock(&app.session)))).await;
+    log::info!("start: window info at {} ms", since_start());
+    boot
 }
 
 #[derive(Deserialize)]
@@ -293,10 +301,40 @@ fn catalog_for(app: &App, refresh: bool) -> Arc<Catalog> {
     c
 }
 
+/// The catalog as far as it is already known: the saved official list, read from the cache
+/// without going online. `None` before the first good load (the window then waits for [`catalog`]).
+#[tauri::command]
+async fn catalog_cached(app: AppState<'_>) -> Res<Option<Arc<Catalog>>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        if let Some(c) = lock(&app.catalog).clone() {
+            return Ok(Some(c));
+        }
+        let cached = lock(&app.session).catalog_cached().map(Arc::new);
+        match &cached {
+            Some(c) => log::info!(
+                "start: saved catalog of {} mods at {} ms",
+                c.mods.len(),
+                since_start()
+            ),
+            None => log::info!("start: no saved catalog at {} ms", since_start()),
+        }
+        Ok(cached)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn catalog(app: AppState<'_>, refresh: bool) -> Res<Arc<Catalog>> {
     let app = app.inner().clone();
-    blocking(move || Ok(catalog_for(&app, refresh))).await
+    let t = Instant::now();
+    let c = blocking(move || Ok(catalog_for(&app, refresh))).await?;
+    log::info!(
+        "catalog: {} mods in {} ms (refresh: {refresh})",
+        c.mods.len(),
+        t.elapsed().as_millis()
+    );
+    Ok(c)
 }
 
 /// Everything "My mods" shows for the active install.
@@ -314,7 +352,8 @@ struct Installed {
 #[tauri::command]
 async fn installed(app: AppState<'_>) -> Res<Option<Installed>> {
     let app = app.inner().clone();
-    blocking(move || {
+    let clock = Instant::now();
+    let out = blocking(move || {
         let s = lock(&app.session);
         if s.config.active_install().is_none() {
             return Ok(None);
@@ -337,7 +376,23 @@ async fn installed(app: AppState<'_>) -> Res<Option<Installed>> {
             can_play: s.play_target(t).is_some(),
         }))
     })
-    .await
+    .await?;
+    match &out {
+        Some(i) => log::info!(
+            "installed: {} mods, {} foreign, {} problems in {} ms (at {} ms after start)",
+            i.state.mods.len(),
+            i.foreign.len(),
+            i.repair.problems.len(),
+            clock.elapsed().as_millis(),
+            since_start()
+        ),
+        None => log::info!(
+            "installed: no game chosen in {} ms (at {} ms after start)",
+            clock.elapsed().as_millis(),
+            since_start()
+        ),
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -1189,6 +1244,7 @@ async fn community_decide(app: AppState<'_>, id: u64, show: bool, ban: bool) -> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _ = since_start();
     let session = match Session::open() {
         Ok(s) => s,
         Err(e) => {
@@ -1253,6 +1309,7 @@ pub fn run() {
             remove_install,
             set_active,
             catalog,
+            catalog_cached,
             installed,
             plan_install,
             apply,
