@@ -824,6 +824,72 @@ fn a_renamed_vodka_fork_is_seen_running_and_opens_its_own_launcher() {
     }
 }
 
+struct Offline;
+
+impl aviary_core::net::Http for Offline {
+    fn get(
+        &self,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&str>,
+    ) -> aviary_core::error::Result<aviary_core::net::Fetched> {
+        Err(aviary_core::error::Error::Network("offline".into()))
+    }
+    fn download(
+        &self,
+        _: &str,
+        _: &[(&str, &str)],
+        _: &Path,
+        _: u64,
+        _: aviary_core::net::Progress,
+    ) -> aviary_core::error::Result<()> {
+        Err(aviary_core::error::Error::Network("offline".into()))
+    }
+}
+
+#[test]
+fn prefetch_fetches_the_next_mod_into_the_library_without_touching_the_build() {
+    let mut w = World::new("clancy");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "kerosene", Some("0.10.1"), &noop)
+        .unwrap();
+    let before = snapshot(&w.install.exe_dir());
+    assert!(aviary_core::library::get(&w.engine.dirs, "kerosene", "0.10.2").is_none());
+
+    w.engine
+        .prefetch(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    assert!(aviary_core::library::get(&w.engine.dirs, "kerosene", "0.10.2").is_some());
+    // A mod that is not installed either: fetched, not placed.
+    w.engine
+        .prefetch(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    assert!(aviary_core::library::get(&w.engine.dirs, "camera", "1.0.0").is_some());
+    assert!(!w.engine.state(t).unwrap().mods.contains_key("camera"));
+    assert_eq!(snapshot(&w.install.exe_dir()), before);
+
+    // The update that follows has its files already and needs no network.
+    w.engine.http = Arc::new(Offline);
+    w.engine
+        .update(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    assert!(
+        w.install
+            .exe_dir()
+            .join("mods/Kerosene/kerosene.asi")
+            .is_file()
+    );
+    assert_eq!(
+        w.engine.state(t).unwrap().mods["kerosene"].version,
+        "0.10.2"
+    );
+}
+
 #[test]
 fn health_matches_the_separate_checks() {
     let w = World::new("clancy");

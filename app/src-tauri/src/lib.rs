@@ -12,7 +12,7 @@ use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
 use aviary_core::community::{Community, FavoriteCount, FavoriteCounts, Me};
 use aviary_core::config::{ImportChoice, Origin, SourceConfig, SourceKind};
 use aviary_core::detect::{self, Detected};
-use aviary_core::engine::{InstallPlan, PlannedMod, Report};
+use aviary_core::engine::{Engine, InstallPlan, PlannedMod, Report, Target};
 use aviary_core::favorites::{Favorite, Favorites};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
@@ -470,6 +470,37 @@ async fn update_mod(
         let progress = progress_emitter(handle);
         Ok(s.engine
             .update(t, &cat, &key, version.as_deref(), &progress)?)
+    })
+    .await
+}
+
+/// Fetches the files an update of `key` would need into the library, without touching the build:
+/// "Update all" calls this for the next mod while the current one is being placed. The session
+/// lock is only taken to copy what the engine needs, not held while downloading.
+#[tauri::command]
+async fn prefetch_mod(app: AppState<'_>, key: String) -> Res<()> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, false);
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app.session);
+            let builds = cat.builds.clone();
+            let t = s.target(&builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let engine = Engine::new(dirs, http, probe);
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
+        let progress = |_: u64, _: Option<u64>| {};
+        Ok(engine.prefetch(t, &cat, &key, None, &progress)?)
     })
     .await
 }
@@ -1349,6 +1380,7 @@ pub fn run() {
             apply,
             set_enabled,
             update_mod,
+            prefetch_mod,
             refresh_installed,
             previous_version,
             uninstall,

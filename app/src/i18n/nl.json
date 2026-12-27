@@ -207,6 +207,7 @@
     "title": "Mijn mods",
     "empty": "Nog geen mods. Kijk eens bij Ontdekken.",
     "updateAll": "Alles bijwerken",
+    "updating": "{{name}} bijwerken ({{n}} van {{total}})",
     "updateAvailable": "Update beschikbaar",
     "menu": "Meer",
     "restorePrevious": "Vorige versie terugzetten",

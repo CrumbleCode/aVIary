@@ -207,6 +207,7 @@
     "title": "My mods",
     "empty": "No mods yet. Have a look in Discover.",
     "updateAll": "Update all",
+    "updating": "Updating {{name}} ({{n}} of {{total}})",
     "updateAvailable": "Update available",
     "menu": "More",
     "restorePrevious": "Restore previous version",

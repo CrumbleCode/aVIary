@@ -453,12 +453,13 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   )
 
   const run = useCallback(
-    (label: string, action: () => Promise<unknown>, done?: string) => {
+    (label: string, action: (say: (label: string) => void) => Promise<unknown>, done?: string) => {
       const go = () => {
         void (async () => {
           setStep({ kind: 'busy', label })
+          const say = (next: string) => setStep((s) => (s.kind === 'busy' ? { kind: 'busy', label: next } : s))
           try {
-            await action()
+            await action(say)
             refresh({ boot: true })
             if (done) setStep({ kind: 'success', title: done, notes: [], howTo: [] })
             else close()

@@ -1464,6 +1464,43 @@ impl Engine {
         self.apply(t, catalog, &plan.steps, &[], progress)
     }
 
+    /// Downloads and checks the files a change would need into the library, without touching
+    /// the build, so "Update all" can fetch the next mod while the current one is placed. Does
+    /// nothing when the plan is blocked or has nothing to fetch; an error here leaves the
+    /// download to the real update, which asks again.
+    pub fn prefetch(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        key: &str,
+        version: Option<&str>,
+        progress: Progress,
+    ) -> Result<()> {
+        let key = match catalog.replacement(key) {
+            Some(_) if !self.state(t)?.mods.contains_key(key) => return Ok(()),
+            Some(cm) => cm.key.as_str(),
+            None => key,
+        };
+        let plan = self.plan_install(t, catalog, key, version)?;
+        if plan.blocked.is_some() {
+            return Ok(());
+        }
+        for s in &plan.steps {
+            if s.action == Action::Nothing {
+                continue;
+            }
+            let Some(mut v) = catalog
+                .get(&s.key)
+                .and_then(|cm| cm.entry.version(&s.version))
+                .cloned()
+            else {
+                continue;
+            };
+            self.fetch_placeable(&s.key, &s.version, &mut v, progress)?;
+        }
+        Ok(())
+    }
+
     /// The version to go back to: the newest one older than the installed one.
     pub fn previous_version(
         &self,
