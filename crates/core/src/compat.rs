@@ -145,6 +145,26 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn files_beside_the_program_fit_a_native_build() {
+        let b: Vec<BuildDef> =
+            serde_json::from_str::<crate::model::BuildsFile>(crate::DEFAULT_BUILDS)
+                .unwrap()
+                .builds;
+        let darner = b.iter().find(|x| x.id == "darner").unwrap();
+        let native = b.iter().find(|x| x.id == "darner-native").unwrap();
+        let v = version(&[], "{exe}/");
+        // Classic Darner keeps its exe in the game folder: files beside it stay impossible.
+        assert_eq!(
+            fit_version(&v, darner, &b),
+            Fit::Impossible {
+                reason: Impossible::ExeFiles
+            }
+        );
+        // Darner Native has its own folder: VISE and the like fit there.
+        assert_eq!(fit_version(&v, native, &b), Fit::Untested);
+    }
+
     fn all() -> Vec<BuildDef> {
         vec![
             build("larpcity", Some("larp"), true),

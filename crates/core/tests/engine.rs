@@ -165,11 +165,17 @@ impl World {
             "larpcity" => "bin/larp.exe",
             "vodka" => "vodka.exe",
             "clancy" => "bin/clancy.exe",
+            "darner-native" => "native/darner.exe",
             _ => "darner.exe",
         };
         let exe = build_dir.join(exe_name);
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(&exe, b"fake exe").unwrap();
+        if build_id == "darner-native" {
+            // The launcher at the root and the generated program's library beside it.
+            fs::write(build_dir.join("darner.exe"), b"darner launcher").unwrap();
+            fs::write(build_dir.join("native/darner_native.dll"), b"darner native").unwrap();
+        }
         fs::write(
             exe.parent().unwrap().join("vcruntime140.dll"),
             b"build file",
@@ -637,6 +643,32 @@ fn game_running_blocks_changes() {
     w.engine
         .install(t, &w.catalog, "camera", None, &noop)
         .unwrap();
+}
+
+#[test]
+fn a_framework_can_sit_beside_the_program_on_darner_native() {
+    let w = World::new("darner-native");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let roots = w.install.roots(&build);
+    assert_eq!(roots.exe, w.root.join("Builds/MyBuild/native"));
+    assert_eq!(roots.root, w.root.join("Builds/MyBuild"));
+    assert_eq!(roots.mods, w.root.join("Builds/MyBuild/mods"));
+    // VISE is placed beside the generated game program: xinput1_4.dll, its core and its ini.
+    w.engine
+        .install(t, &w.catalog, "vise", None, &noop)
+        .unwrap();
+    assert!(roots.exe.join("xinput1_4.dll").is_file());
+    assert!(roots.exe.join("vise_core.dll").is_file());
+    assert!(roots.exe.join("vise.ini").is_file());
+    // Ordinary mods go into the mods folder next to the game folder.
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    assert!(roots.mods.join("camera.asi").is_file());
 }
 
 #[test]

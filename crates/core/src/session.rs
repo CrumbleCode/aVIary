@@ -55,19 +55,31 @@ impl Session {
             .map(|i| Install::id_for(&i.exe))
             .collect();
         for i in &mut self.config.installs {
-            let Some(d) = detect::identify(&i.exe, &builds).or_else(|| {
-                if i.build_id != "vodka"
-                    || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
-                    || i.exe.try_exists().ok()?
-                {
-                    return None;
-                }
-                let next = i.exe.with_file_name("vodka-continued.exe");
-                if claimed.contains(&Install::id_for(&next)) {
-                    return None;
-                }
-                detect::identify(&next, &builds).filter(|d| d.build_id == "vodka-continued")
-            }) else {
+            let Some(d) = detect::identify(&i.exe, &builds)
+                .or_else(|| {
+                    // A runner that went native in place: the exe its install points at is only the
+                    // launcher now, and the generated program sits in the build's native folder below it.
+                    let dir = i.exe.parent()?;
+                    let name = i.exe.file_name()?;
+                    builds
+                        .iter()
+                        .filter_map(|b| b.native.as_ref().map(|n| dir.join(&n.dir).join(name)))
+                        .find_map(|exe| detect::identify(&exe, &builds))
+                })
+                .or_else(|| {
+                    if i.build_id != "vodka"
+                        || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
+                        || i.exe.try_exists().ok()?
+                    {
+                        return None;
+                    }
+                    let next = i.exe.with_file_name("vodka-continued.exe");
+                    if claimed.contains(&Install::id_for(&next)) {
+                        return None;
+                    }
+                    detect::identify(&next, &builds).filter(|d| d.build_id == "vodka-continued")
+                })
+            else {
                 continue;
             };
             let Some(old) = builds.iter().find(|b| b.id == i.build_id) else {
@@ -365,6 +377,39 @@ mod tests {
         s.save().unwrap();
         fs::remove_file(t.path().join("vodka.exe")).unwrap();
         assert_eq!(open().config.installs, s.config.installs);
+    }
+
+    #[test]
+    fn a_darner_install_follows_darner_into_its_native_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let game = t.path().join("Game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("darner.exe"), b"x").unwrap();
+        let open = || {
+            Session::open_at(
+                t.path().join("home"),
+                Arc::new(Net::new().unwrap()),
+                Arc::new(SystemProbe),
+            )
+            .unwrap()
+        };
+        let mut s = open();
+        let builds = s.builds_offline();
+        let d = detect::identify(&game.join("darner.exe"), &builds).unwrap();
+        assert_eq!(d.build_id, "darner");
+        let id = s.add_detected(&d, Origin::Manual, None, None);
+        s.save().unwrap();
+
+        // Darner updates in place to Native: darner.exe stays as its launcher, the generated
+        // game program appears in native\ beside darner_native.dll.
+        fs::create_dir_all(game.join("native")).unwrap();
+        fs::write(game.join("native/darner.exe"), b"x").unwrap();
+        fs::write(game.join("native/darner_native.dll"), b"x").unwrap();
+
+        let s2 = open();
+        let got = s2.config.installs.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(got.build_id, "darner-native");
+        assert_eq!(got.exe, game.join("native/darner.exe"));
     }
 
     #[test]

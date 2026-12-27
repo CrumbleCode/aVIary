@@ -170,6 +170,18 @@ fn beside_known_exe(path: &Path, builds: &[BuildDef]) -> bool {
         .any(|e| dir.join(e).is_file())
 }
 
+/// Whether `dir` holds the program of a native build with this exe name in its native folder:
+/// then the exe of that name in `dir` itself is only the launcher of that program.
+fn is_native_launcher(dir: &Path, name_lower: &str, builds: &[BuildDef]) -> bool {
+    builds
+        .iter()
+        .filter_map(|b| b.native.as_ref().map(|n| (b, n)))
+        .any(|(b, n)| {
+            exe_match(b, name_lower) != ExeMatch::None
+                && dir.join(&n.dir).join(name_lower).is_file()
+        })
+}
+
 /// Recognises a file as a build exe.
 pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
@@ -206,6 +218,11 @@ pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
         }
     }
     let build = hinted.or(plain)?;
+    // A build's exe at the game folder root is only the launcher of its native program when
+    // that program lives below it (Darner Classic and Darner Native both call it darner.exe).
+    if build.native.is_none() && is_native_launcher(exe_dir, &name, builds) {
+        return None;
+    }
     Some(Detected {
         build_id: build.id.clone(),
         build_name: build.name.clone(),
@@ -532,6 +549,50 @@ mod tests {
             assert_eq!(found[0].build_id, *id, "{folder}");
             assert_eq!(found[0].exe, r.join(exe), "{folder}");
         }
+    }
+
+    #[test]
+    fn darner_native_is_its_own_build() {
+        let t = tempfile::tempdir().unwrap();
+        // Darner has two modes. Classic runs Game\darner.exe. Native builds the game program
+        // into Game\native\darner.exe (darner_native.dll beside it); the exe at the root is
+        // only the launcher of that program then.
+        let r = t.path().join("Game");
+        fs::create_dir_all(r.join("native")).unwrap();
+        fs::write(r.join("darner.exe"), b"x").unwrap();
+        fs::write(r.join("native/darner.exe"), b"x").unwrap();
+        fs::write(r.join("native/darner_native.dll"), b"x").unwrap();
+        let found = resolve_folder(&r, &builds());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].build_id, "darner-native");
+        assert_eq!(found[0].exe, r.join("native/darner.exe"));
+        assert_eq!(
+            identify(&r.join("darner.exe"), &builds()),
+            None,
+            "the exe at the root is only the launcher of the native program"
+        );
+    }
+
+    #[test]
+    fn darner_stays_darner_without_the_native_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("Game");
+        fs::create_dir_all(&r).unwrap();
+        fs::write(r.join("darner.exe"), b"x").unwrap();
+        let found = resolve_folder(&r, &builds());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].build_id, "darner");
+        let b = builds();
+        let native = b.iter().find(|x| x.id == "darner-native").unwrap();
+        assert_eq!(native.family.as_deref(), Some("victory"));
+        assert!(
+            native.exe_files,
+            "files beside the generated program are allowed"
+        );
+        assert_eq!(
+            native.mods_dirs.first().map(String::as_str),
+            Some("{root}/mods")
+        );
     }
 
     #[test]

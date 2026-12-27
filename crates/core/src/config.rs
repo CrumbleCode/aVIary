@@ -67,12 +67,15 @@ impl Install {
     }
 }
 
-/// The exe folder, or its parent when the exe lives in `bin`.
+/// The exe folder, or its parent when the exe lives in a runtime folder (`bin`, `native`, `amd`):
+/// a folder a runner keeps its program in, below the folder the player sees as the build.
 pub fn build_root(exe_dir: &Path) -> PathBuf {
-    let is_bin = exe_dir
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("bin"));
-    match (is_bin, exe_dir.parent()) {
+    let runtime = exe_dir.file_name().is_some_and(|n| {
+        ["bin", "native", "amd"]
+            .iter()
+            .any(|d| n.eq_ignore_ascii_case(d))
+    });
+    match (runtime, exe_dir.parent()) {
         (true, Some(p)) => p.to_path_buf(),
         _ => exe_dir.to_path_buf(),
     }
@@ -218,4 +221,33 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         f.sync_all().ctx(|| format!("writing {}", tmp.display()))?;
     }
     std::fs::rename(&tmp, path).ctx(|| format!("saving {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::default_builds;
+
+    #[test]
+    fn a_native_build_keeps_the_game_folder_as_its_root() {
+        let builds = default_builds();
+        let native = builds.iter().find(|b| b.id == "darner-native").unwrap();
+        assert_eq!(
+            native.native.as_ref().map(|n| n.dir.as_str()),
+            Some("native")
+        );
+        let install = Install {
+            id: "x".into(),
+            build_id: "darner-native".into(),
+            exe: PathBuf::from("D:/Games/GTAVI/native/darner.exe"),
+            label: "GTAVI".into(),
+            origin: Origin::Manual,
+            mods_dir: None,
+            version: None,
+        };
+        let roots = install.roots(native);
+        assert_eq!(roots.exe, PathBuf::from("D:/Games/GTAVI/native"));
+        assert_eq!(roots.root, PathBuf::from("D:/Games/GTAVI"));
+        assert_eq!(roots.mods, PathBuf::from("D:/Games/GTAVI/mods"));
+    }
 }

@@ -135,6 +135,35 @@
       "no_mods_env": "DARNER_NO_MODS"
     },
     {
+      "id": "darner-native",
+      "name": "Darner Native",
+      "family": "victory",
+      "exe": [
+        "darner.exe"
+      ],
+      "native": {
+        "dir": "native"
+      },
+      "mods_dirs": [
+        "{root}/mods",
+        "{exe}/mods",
+        "{localappdata}/darner/mods"
+      ],
+      "processes": [
+        "darner.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/darner.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "darner_native.dll"
+        ]
+      },
+      "no_mods_env": "DARNER_NO_MODS"
+    },
+    {
       "id": "victory",
       "name": "VIctory",
       "family": "victory",
