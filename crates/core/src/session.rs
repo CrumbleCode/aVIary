@@ -56,6 +56,10 @@ impl Session {
             .collect();
         for i in &mut self.config.installs {
             let Some(d) = detect::identify(&i.exe, &builds).or_else(|| {
+                // Legacy hosted `bin\larp.exe` beside a native 0.9+ root: move to the root exe.
+                if let Some(native) = detect::native_lmb_for(&i.exe) {
+                    return detect::identify(&native, &builds);
+                }
                 if i.build_id != "vodka"
                     || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
                     || i.exe.try_exists().ok()?
@@ -73,7 +77,7 @@ impl Session {
             let Some(old) = builds.iter().find(|b| b.id == i.build_id) else {
                 continue;
             };
-            if d.build_id == old.id {
+            if d.build_id == old.id && d.exe == i.exe {
                 continue;
             }
             if i.label == detect::label_for(&i.exe, old) {
@@ -365,6 +369,46 @@ mod tests {
         s.save().unwrap();
         fs::remove_file(t.path().join("vodka.exe")).unwrap();
         assert_eq!(open().config.installs, s.config.installs);
+    }
+
+    #[test]
+    fn legacy_bin_lmb_record_moves_to_the_native_root_keeping_its_id() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpMoreBetter");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin/larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp-launcher.exe"), b"x").unwrap();
+        fs::write(root.join("release-manifest.json"), b"{}").unwrap();
+        let old_exe = root.join("bin/larp.exe");
+        let id = Install::id_for(&old_exe);
+        let home = t.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let cfg = AppConfig {
+            installs: vec![Install {
+                id: id.clone(),
+                build_id: "larp-more-better".into(),
+                exe: old_exe,
+                label: "LarpMoreBetter".into(),
+                origin: Origin::Manual,
+                mods_dir: None,
+                version: None,
+            }],
+            active: Some(id.clone()),
+            ..AppConfig::default()
+        };
+        cfg.save(&home.join("config.json")).unwrap();
+        let s =
+            Session::open_at(home, Arc::new(Net::new().unwrap()), Arc::new(SystemProbe)).unwrap();
+        let i = s.install(None).unwrap();
+        assert_eq!(i.id, id);
+        assert_eq!(i.exe, root.join("larp.exe"));
+        assert_eq!(i.build_id, "larp-more-better");
+        let builds = s.builds_offline();
+        let t2 = s.target(&builds, None).unwrap();
+        let roots = t2.roots();
+        assert_eq!(roots.exe, root);
+        assert_eq!(roots.root, root);
     }
 
     #[test]
