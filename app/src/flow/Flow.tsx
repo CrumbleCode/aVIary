@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { api, toUiError, tr, type CatalogMod, type InstallPlan, type Report, type UiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { bytes } from '../bytes'
+import { ownInstallersFor } from '../ownInstaller'
 import { ErrorBox } from '../components/ErrorBox'
 import { ConflictIcon, Loading, SuccessIcon } from '../components/Visuals'
 import { useBoot, useInstalled, useRefresh } from '../hooks/data'
@@ -12,6 +13,8 @@ type Step =
   | { kind: 'idle' }
   | { kind: 'confirm'; title: string; text: string[]; yes: string; then: () => void; illustration?: 'conflict' }
   | { kind: 'choose'; a: { key: string; name: string }; b: { key: string; name: string }; pick: (key: string) => void }
+  /** A question with its own buttons; the last one is the main one. */
+  | { kind: 'ask'; title: string; text: string; buttons: { label: string; then: () => void }[] }
   | { kind: 'busy'; label: string }
   | { kind: 'success'; title: string; notes: string[]; howTo: { name: string; text: string }[] }
   | { kind: 'error'; error: UiError; retry?: () => void }
@@ -149,12 +152,33 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         const apply = async (disableFirst: string[]) => {
           const r = await exec(t('dialogs.installing', { mod: name }), () => api.apply(p.steps, disableFirst), go)
           // Mods that only their own installer can put in place: start it and wait until it closes.
-          for (const k of r?.run_installers ?? []) {
+          const runOwn = async (keys: string[]): Promise<void> => {
+            const [k, ...rest] = keys
+            if (k === undefined) {
+              if (r) succeed(t('dialogs.successTitle'), r, notes, Object.fromEntries(p.steps.map((s) => [s.key, s.name])))
+              return
+            }
             const n = p.steps.find((s) => s.key === k)?.name ?? k
-            const ok = await exec(t('dialogs.runInstaller', { mod: n }), () => api.runInstaller(k, false), go)
-            if (ok === undefined) return
+            const again = () => void runOwn(keys)
+            const placed = await exec(t('dialogs.runInstaller', { mod: n }), () => api.runInstaller(k, false), again)
+            if (placed === undefined) return
+            if (placed !== false) return runOwn(rest)
+            // Closed halfway, or put in another program than the one chosen in aVIary.
+            const forget = async () => {
+              if (await exec(t('common.loading'), () => api.uninstall(k, false), () => void forget())) close()
+            }
+            setStep({
+              kind: 'ask',
+              title: t('dialogs.notPlacedTitle', { mod: n }),
+              text: t('dialogs.notPlacedText', { mod: n }),
+              buttons: [
+                { label: t('dialogs.offList'), then: () => void forget() },
+                { label: t('dialogs.keepInList'), then: close },
+                { label: t('dialogs.openAgain'), then: again },
+              ],
+            })
           }
-          if (r) succeed(t('dialogs.successTitle'), r, notes, Object.fromEntries(p.steps.map((s) => [s.key, s.name])))
+          await runOwn(r?.run_installers ?? [])
         }
         // Each question is asked in turn: conflict, then not-checked, then helper programs.
         const askDeps = (disableFirst: string[]) => {
@@ -368,13 +392,38 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   const remove = useCallback(
     (key: string, name: string) => {
       const own = installed.data?.state.mods[key]?.installer
+      const viaInstaller = ownInstallersFor(key, installed.data?.state.mods ?? {})
+      // Mods with their own installer go first, one by one. aVIary forgets each once it is really out:
+      // that window can also be closed halfway. One that stays keeps the mod it needs as well.
+      const takeOut = async (left: typeof viaInstaller, cascade: boolean): Promise<void> => {
+        const [m, ...rest] = left
+        if (!m) return own ? close() : go(cascade)
+        const again = () => void takeOut(left, cascade)
+        const placed = await exec(t('dialogs.runUninstaller', { mod: m.name }), () => api.runInstaller(m.key, true), again)
+        if (placed === undefined) return
+        const forget = async (): Promise<void> => {
+          if (await exec(t('common.loading'), () => api.uninstall(m.key, true), () => void forget())) return takeOut(rest, cascade)
+        }
+        if (placed === false) return forget()
+        const keep = { label: t('dialogs.keepInList'), then: close }
+        setStep(
+          placed
+            ? {
+                kind: 'ask',
+                title: t('dialogs.stillThereTitle', { mod: m.name }),
+                text: t('dialogs.stillThereText', { mod: m.name }),
+                buttons: [{ label: t('dialogs.offList'), then: () => void forget() }, keep, { label: t('dialogs.openAgain'), then: again }],
+              }
+            : {
+                kind: 'ask',
+                title: t('dialogs.isOutTitle', { mod: m.name }),
+                text: t('dialogs.isOutText', { mod: m.name }),
+                buttons: [keep, { label: t('dialogs.isOutYes'), then: () => void forget() }],
+              },
+        )
+      }
       const go = (cascade: boolean) => {
         void (async () => {
-          if (own) {
-            // Its own installer takes it out; aVIary forgets it once that window closes.
-            const ok = await exec(t('dialogs.runUninstaller', { mod: name }), () => api.runInstaller(key, true), () => go(cascade))
-            if (ok === undefined) return
-          }
           const r = await exec(t('common.loading'), () => api.uninstall(key, cascade), () => go(cascade))
           if (r) {
             if (r.changed_files.length || movedNotes(r).length) succeed(t('common.done'), r)
@@ -390,10 +439,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           ...(own
             ? [t('dialogs.removeOwnInstaller', { mod: name }), ...(tr(own.uninstall_help, i18n.language) ? [tr(own.uninstall_help, i18n.language)] : [])]
             : [t('dialogs.removeText')]),
+          ...viaInstaller
+            .filter((m) => m.key !== key)
+            .flatMap((m) => [t('dialogs.removeOwnInstaller', { mod: m.name }), tr(m.installer?.uninstall_help, i18n.language)])
+            .filter(Boolean),
           ...(deps.length ? [t('dialogs.dependentsRemove', { names: deps.map((d) => d.name).join(', ') })] : []),
         ],
         yes: deps.length ? t('dialogs.removeAll') : t('common.remove'),
-        then: () => go(deps.length > 0),
+        then: () => void takeOut(viaInstaller, deps.length > 0),
       })
     },
     [exec, t, succeed, close, dependents, installed.data, i18n.language, movedNotes],
@@ -492,6 +545,24 @@ function FlowDialogs({ step, progress, close }: { step: Step; progress: number |
           }
         >
           <p>{t('dialogs.conflictText', { a: step.a.name, b: step.b.name })}</p>
+        </Dialog>
+      )
+    case 'ask':
+      return (
+        <Dialog
+          open
+          title={step.title}
+          onClose={close}
+          actions={step.buttons.map((b, i) => {
+            const main = i === step.buttons.length - 1
+            return (
+              <button key={b.label} type="button" className={main ? 'btn-primary' : 'btn-secondary'} onClick={b.then} autoFocus={main}>
+                {b.label}
+              </button>
+            )
+          })}
+        >
+          <p>{step.text}</p>
         </Dialog>
       )
     case 'busy':

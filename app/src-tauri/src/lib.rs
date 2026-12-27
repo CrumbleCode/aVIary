@@ -641,9 +641,9 @@ async fn launch_program(app: AppState<'_>, key: String, index: usize) -> Res<()>
 }
 
 /// Runs the installer of a mod that only its own installer can put in place, and waits until the
-/// user closes it. Returns its exit code (`None` when Windows gives none).
+/// user closes it. Returns whether the mod is there now (`None` when that is not known).
 #[tauri::command]
-async fn run_installer(app: AppState<'_>, key: String, uninstall: bool) -> Res<Option<i32>> {
+async fn run_installer(app: AppState<'_>, key: String, uninstall: bool) -> Res<Option<bool>> {
     let app = app.inner().clone();
     blocking(move || {
         let cat = catalog_for(&app, false);
@@ -656,7 +656,11 @@ async fn run_installer(app: AppState<'_>, key: String, uninstall: bool) -> Res<O
         let status = spawn(&p)?
             .wait()
             .map_err(|e| UiError::from(e.to_string()))?;
-        Ok(status.code())
+        let s = lock(&app.session);
+        let t = s.target(&builds, None)?;
+        let placed = s.engine.installer_placed(t, &cat, &key)?;
+        log::info!("the installer of {key} closed ({status}), placed: {placed:?}");
+        Ok(placed)
     })
     .await
 }

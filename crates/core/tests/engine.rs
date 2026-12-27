@@ -1003,6 +1003,7 @@ fn programs_ini_single_files_and_installers() {
         install_args: vec![],
         uninstall_args: vec!["-Uninstall".into()],
         uninstall_help: Text::new(),
+        placed: vec!["{mods}/radio.json".into(), "{exe}/radio.dll".into()],
     });
     w.catalog.mods.extend([
         entry("coop", ModKind::Mod, &[], &[], vec![coop_v]),
@@ -1084,6 +1085,18 @@ fn programs_ini_single_files_and_installers() {
     let un = w.engine.installer(t, &w.catalog, "radio", true).unwrap();
     assert_eq!(un.args, vec!["-Uninstall"]);
     assert_eq!(fs::read(&un.path).unwrap(), b"MZ setup");
+    // aVIary sees whether that installer did its work; for a mod without known files it cannot tell.
+    let placed = |c: &Catalog| w.engine.installer_placed(t, c, "radio").unwrap();
+    assert_eq!(placed(&w.catalog), Some(false));
+    fs::write(exe_dir.join("radio.dll"), b"MZ radio").unwrap();
+    assert_eq!(placed(&w.catalog), Some(true));
+    fs::remove_file(exe_dir.join("radio.dll")).unwrap();
+    assert_eq!(placed(&w.catalog), Some(false));
+    let mut unknown = w.catalog.clone();
+    for m in unknown.mods.iter_mut().filter(|m| m.key == "radio") {
+        m.entry.versions[0].installer.as_mut().unwrap().placed = vec![];
+    }
+    assert_eq!(placed(&unknown), None);
     // Safe mode leaves it alone.
     w.engine.safe_mode_on(t).unwrap();
     assert!(w.engine.state(t).unwrap().mods["radio"].enabled);
