@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use aviary_core::catalog::{Catalog, CatalogMod, Trust, default_builds};
 use aviary_core::config::{Install, Origin};
 use aviary_core::crypto::sha256_file;
-use aviary_core::engine::{Action, Engine, PlanWarning, ProcessProbe, Target};
+use aviary_core::engine::{Action, Engine, PlanWarning, ProblemKind, ProcessProbe, Target};
 use aviary_core::model::*;
 use aviary_core::net::{Net, file_url};
 use aviary_core::paths::DataDirs;
@@ -822,6 +822,54 @@ fn a_renamed_vodka_fork_is_seen_running_and_opens_its_own_launcher() {
         w.engine.probe = std::sync::Arc::new(Running(name));
         assert!(w.engine.guard(t).is_err(), "{name}");
     }
+}
+
+#[test]
+fn health_matches_the_separate_checks() {
+    let w = World::new("clancy");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    let dir = w.install.exe_dir();
+    // One file gone, one changed, one file aVIary did not put there.
+    fs::remove_file(dir.join("mods/Kerosene/kerosene.asi")).unwrap();
+    fs::write(dir.join("mods/Kerosene/new-in-v2.dat"), b"tampered").unwrap();
+    fs::write(dir.join("mods/loose.dll"), b"someone else's").unwrap();
+    let health = w.engine.health(t).unwrap();
+    let repair = w.engine.repair(t).unwrap();
+    assert_eq!(health.repair.problems, repair.problems);
+    assert_eq!(health.repair.problems.len(), 2);
+    assert!(
+        health
+            .repair
+            .problems
+            .iter()
+            .any(|p| p.kind == ProblemKind::Missing)
+    );
+    assert!(
+        health
+            .repair
+            .problems
+            .iter()
+            .any(|p| p.kind == ProblemKind::Changed)
+    );
+    // The same order as the mods and their files: the list does not jump when hashing runs side by side.
+    let mut sorted = health.repair.problems.clone();
+    sorted
+        .sort_by(|a, b| (a.key.as_str(), a.path.as_str()).cmp(&(b.key.as_str(), b.path.as_str())));
+    assert_eq!(health.repair.problems, sorted);
+    assert_eq!(health.foreign, w.engine.foreign(t).unwrap());
+    assert!(health.foreign.iter().any(|f| f.name == "loose.dll"));
+    assert_eq!(
+        health.state.mods.len(),
+        w.engine.state(t).unwrap().mods.len()
+    );
+    assert!(!health.repair.roots_missing);
 }
 
 #[test]

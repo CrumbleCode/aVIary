@@ -362,16 +362,11 @@ async fn installed(app: AppState<'_>) -> Res<Option<Installed>> {
         }
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
-        let repair = s.engine.repair(t)?;
-        let foreign = if repair.roots_missing {
-            vec![]
-        } else {
-            s.engine.foreign(t)?
-        };
+        let health = s.engine.health(t)?;
         Ok(Some(Installed {
-            state: s.engine.state(t)?,
-            foreign,
-            repair,
+            state: health.state,
+            foreign: health.foreign,
+            repair: health.repair,
             build_id: t.build.id.clone(),
             build_name: t.build.name.clone(),
             mods_dir: t.roots().mods,
