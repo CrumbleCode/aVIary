@@ -88,6 +88,17 @@ impl Catalog {
                     .find(|m| m.source_id == OFFICIAL_ID && m.entry.id == id)
             })
     }
+
+    /// The mod that took the place of `key`, from the same source.
+    pub fn replacement(&self, key: &str) -> Option<&CatalogMod> {
+        self.mods.iter().find(|m| {
+            m.key != key
+                && m.entry
+                    .replaces
+                    .iter()
+                    .any(|id| crate::engine::helper_key(&m.source_id, id) == key)
+        })
+    }
 }
 
 /// Built-in build definitions, used until an index brings newer ones.
@@ -651,6 +662,7 @@ pub fn github_entry(
         requires: vec![],
         conflicts: vec![],
         extensions: vec![],
+        replaces: vec![],
         versions,
         downloads: Some(downloads),
         repo_created: r.created_at,
@@ -842,6 +854,7 @@ mod tests {
             requires: vec![],
             conflicts: vec![],
             extensions: vec![],
+            replaces: vec![],
             versions: vec![v],
             downloads: None,
             repo_created: None,

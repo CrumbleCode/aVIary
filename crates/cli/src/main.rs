@@ -366,8 +366,18 @@ fn run(cli: Cli) -> aviary_core::Result<()> {
                 None => st.mods.keys().cloned().collect(),
             };
             for k in keys {
-                let plan = s.engine.plan_install(t, &cat, &k, None)?;
-                if plan.steps.iter().all(|p| p.action == Action::Nothing) {
+                // One that another mod took the place of: gone when that one is in.
+                let new = match cat.replacement(&k) {
+                    Some(_) if !s.engine.state(t)?.mods.contains_key(&k) => continue,
+                    Some(cm) => cm.key.clone(),
+                    None => k.clone(),
+                };
+                let plan = s.engine.plan_install(t, &cat, &new, None)?;
+                if plan
+                    .steps
+                    .iter()
+                    .all(|p| p.action == Action::Nothing && p.replaces.is_empty())
+                {
                     continue;
                 }
                 s.engine.update(t, &cat, &k, None, &progress)?;

@@ -113,6 +113,7 @@ fn entry(
                 .collect(),
             conflicts: vec![],
             extensions: vec![],
+            replaces: vec![],
             versions,
             downloads: None,
             repo_created: None,
@@ -1684,4 +1685,177 @@ fn an_extension_never_stops_the_mod() {
     let s = w.engine.state(t).unwrap();
     assert!(s.mods.contains_key("inside") && !s.mods.contains_key("homes"));
     assert!(s.mods["inside"].extensions.is_empty(), "tried again later");
+}
+
+/// Two packs of homes that became one, with a pack of shops beside it: `inside` 2.0.0 names the new two.
+fn with_replaced(w: &mut World) {
+    let mut add = |id: &str, requires: &[&str], v: &str, files: &[&str]| {
+        let data: Vec<(&str, &[u8])> = files.iter().map(|f| (*f, v.as_bytes())).collect();
+        let z = zip(&w.root.join("zips").join(format!("{id}-{v}.zip")), &data);
+        let rules: Vec<(&str, &str)> = files.iter().map(|f| (*f, "{mods}/homes/")).collect();
+        let ver = version(v, z, &rules, &[]);
+        match w.catalog.mods.iter_mut().find(|m| m.key == id) {
+            Some(m) => m.entry.versions.push(ver),
+            None => w
+                .catalog
+                .mods
+                .push(entry(id, ModKind::Mod, &[], requires, vec![ver])),
+        }
+    };
+    add("inside", &[], "1.0.0", &["inside.asi"]);
+    add("homes-2", &["inside"], "1.2.0", &["a.json", "b.json"]);
+    add("homes-3", &["inside"], "1.0.0", &["c.json", "gone.json"]);
+}
+
+fn replace_them(catalog: &mut Catalog, root: &Path) {
+    let z = |n: &str, d: &[(&str, &[u8])]| zip(&root.join("zips").join(n), d);
+    let i = z("inside-2.zip", &[("inside.asi", b"2.0.0")]);
+    let h = z(
+        "homes-1.zip",
+        &[("a.json", b"new"), ("b.json", b"new"), ("c.json", b"new")],
+    );
+    let s = z("shops-1.zip", &[("shop.json", b"shop")]);
+    let to = "{mods}/homes/";
+    catalog.mods.retain(|m| m.key == "inside");
+    let m = &mut catalog.mods[0].entry;
+    m.versions
+        .push(version("2.0.0", i, &[("inside.asi", to)], &[]));
+    m.extensions = vec!["homes".into(), "shops".into()];
+    let rules = [("a.json", to), ("b.json", to), ("c.json", to)];
+    let mut homes = entry(
+        "homes",
+        ModKind::Mod,
+        &[],
+        &["inside"],
+        vec![version("1.1.0", h, &rules, &[])],
+    );
+    homes.entry.requires[0].min = Some("2.0.0".into());
+    homes.entry.conflicts = vec!["homes-2".into(), "homes-3".into()];
+    homes.entry.replaces = homes.entry.conflicts.clone();
+    catalog.mods.push(homes);
+    catalog.mods.push(entry(
+        "shops",
+        ModKind::Mod,
+        &[],
+        &["inside"],
+        vec![version("1.0.0", s, &[("shop.json", to)], &[])],
+    ));
+}
+
+#[test]
+fn an_update_brings_what_took_the_place_of_old_extensions() {
+    // By the mod itself, by one of the old ones, or by "Update all" in either order.
+    for keys in [
+        vec!["inside"],
+        vec!["homes-2"],
+        vec!["inside", "homes-2", "homes-3"],
+        vec!["homes-3", "homes-2", "inside"],
+    ] {
+        let mut w = World::new("larpcity");
+        with_replaced(&mut w);
+        let build = w.build();
+        let t = Target {
+            install: &w.install,
+            build: &build,
+        };
+        let dir = w.install.roots(&build).mods.join("homes");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), "the player's own").unwrap();
+        for k in ["homes-2", "homes-3"] {
+            w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
+        }
+        w.engine.save_list(t, "Mine", None).unwrap();
+        replace_them(&mut w.catalog, &w.root);
+        let mut replaced = vec![];
+        let mut came = vec![];
+        for k in &keys {
+            let r = w.engine.update(t, &w.catalog, k, None, &noop).unwrap();
+            replaced.extend(r.replaced.values().flatten().cloned());
+            came.extend(r.extensions);
+        }
+        assert_eq!(replaced, ["HOMES-2", "HOMES-3"], "{keys:?}");
+        assert_eq!(came, ["SHOPS"], "{keys:?}");
+        let s = w.engine.state(t).unwrap();
+        let on: Vec<_> = s
+            .mods
+            .values()
+            .filter(|m| m.enabled)
+            .map(|m| &m.key)
+            .collect();
+        assert_eq!(on, ["homes", "inside", "shops"], "{keys:?}");
+        assert!(
+            s.lists
+                .iter()
+                .all(|l| !l.mods.iter().any(|k| k == "homes-2" || k == "homes-3"))
+        );
+        assert!(s.lists[0].mods.contains(&"homes".to_string()));
+        for f in ["a.json", "b.json", "c.json"] {
+            assert_eq!(std::fs::read_to_string(dir.join(f)).unwrap(), "new", "{f}");
+        }
+        assert!(!dir.join("gone.json").exists(), "only the old pack had it");
+        // Everything out again: the player's own file is back.
+        w.engine.uninstall(t, "inside", true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.json")).unwrap(),
+            "the player's own"
+        );
+        assert!(!dir.join("c.json").exists());
+    }
+}
+
+#[test]
+fn what_takes_the_place_of_mods_keeps_the_players_choices() {
+    let start = || {
+        let mut w = World::new("larpcity");
+        with_replaced(&mut w);
+        w
+    };
+    // Both off: the new one comes in off as well.
+    let mut w = start();
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    for k in ["homes-2", "homes-3"] {
+        w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
+        w.engine.set_enabled(t, k, false, false, &[]).unwrap();
+    }
+    replace_them(&mut w.catalog, &w.root);
+    w.engine
+        .update(t, &w.catalog, "inside", None, &noop)
+        .unwrap();
+    let s = w.engine.state(t).unwrap();
+    assert!(!s.mods["homes"].enabled && s.mods["shops"].enabled);
+    assert!(!s.mods.contains_key("homes-2") && !s.mods.contains_key("homes-3"));
+
+    // The new one does not come in: the old ones stay as they are.
+    let mut w = start();
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    for k in ["homes-2", "homes-3"] {
+        w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
+    }
+    replace_them(&mut w.catalog, &w.root);
+    for m in &mut w.catalog.mods {
+        if m.key == "homes" {
+            m.entry.versions[0].asset.sha256 = "0".repeat(64);
+        }
+    }
+    let r = w
+        .engine
+        .update(t, &w.catalog, "inside", None, &noop)
+        .unwrap();
+    assert_eq!(r.extensions_failed, ["HOMES"]);
+    assert!(r.replaced.is_empty());
+    let s = w.engine.state(t).unwrap();
+    assert!(s.mods["homes-2"].enabled && s.mods["homes-3"].enabled);
+    assert!(
+        w.engine
+            .update(t, &w.catalog, "homes-2", None, &noop)
+            .is_err()
+    );
 }

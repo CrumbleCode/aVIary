@@ -57,6 +57,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   const succeed = useCallback(
     (title: string, report: Report | null, extraNotes: string[] = [], names: Record<string, string> = {}) => {
       const notes = [...extraNotes, ...movedNotes(report)]
+      for (const [name, old] of Object.entries(report?.replaced ?? {})) notes.push(t('dialogs.replaced', { name, names: old.join(', ') }))
       if (report?.extensions?.length) notes.push(t('dialogs.extensionsIn', { names: report.extensions.join(', ') }))
       if (report?.extensions_failed?.length) notes.push(t('dialogs.extensionsFailed', { names: report.extensions_failed.join(', ') }))
       if (report?.changed_files.length) notes.push(t('dialogs.changedFiles'))

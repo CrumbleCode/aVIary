@@ -272,6 +272,28 @@ impl InstallState {
         })
     }
 
+    /// Points everything that names one mod (lists, extensions, needs) at the mod that took its place.
+    pub fn rename_key(&mut self, from: &str, to: &str) {
+        let swap = |keys: &mut Vec<String>| {
+            if let Some(i) = keys.iter().position(|k| k == from) {
+                keys.remove(i);
+                if !keys.iter().any(|k| k == to) {
+                    keys.insert(i, to.to_string());
+                }
+            }
+        };
+        for m in self.mods.values_mut() {
+            swap(&mut m.requires);
+            swap(&mut m.extensions);
+        }
+        for l in &mut self.lists {
+            swap(&mut l.mods);
+        }
+        if let Some(sm) = &mut self.safe_mode {
+            swap(&mut sm.ours);
+        }
+    }
+
     /// Installed mods that need `key`, and the mods that run on its copy of a helper.
     pub fn dependents(&self, key: &str) -> Vec<&InstalledMod> {
         self.mods

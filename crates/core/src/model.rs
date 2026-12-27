@@ -131,6 +131,10 @@ pub struct ModEntry {
     /// of its own that can be switched off or removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<String>,
+    /// Ids of older mods this one takes the place of (two packs of homes that became one). Who has one
+    /// of those gets this mod with the next update, and the old one goes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
     pub versions: Vec<ModVersion>,
     /// Filled in by CI when building the index: total GitHub downloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
