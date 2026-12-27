@@ -2155,6 +2155,37 @@ impl Engine {
         Ok(RunProgram { path, args })
     }
 
+    /// Whether a mod that its own installer puts in place is there now: the installer can be closed
+    /// halfway. `None` when the list does not say which files to look for.
+    pub fn installer_placed(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        key: &str,
+    ) -> Result<Option<bool>> {
+        let state = self.state(t)?;
+        let m = state
+            .mods
+            .get(key)
+            .ok_or_else(|| Error::NotFound(key.into()))?;
+        let placed = catalog
+            .get(key)
+            .and_then(|cm| cm.entry.version(&m.version))
+            .and_then(|v| v.installer.as_ref())
+            .map(|i| i.placed.as_slice())
+            .unwrap_or_default();
+        if placed.is_empty() {
+            return Ok(None);
+        }
+        let roots = t.roots();
+        for p in placed {
+            if TokenPath::parse(p)?.resolve(&roots).exists() {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
+    }
+
     /// Where the "Play" button should point: the build's own launcher when known.
     pub fn play_target(&self, t: Target) -> Option<PathBuf> {
         let play = t.build.play.as_ref()?;

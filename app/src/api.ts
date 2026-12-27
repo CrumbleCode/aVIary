@@ -377,7 +377,8 @@ export const api = {
   exportList: (name: string) => invoke<SharedCodes>('export_list', { name }),
   importPreview: (text: string) => invoke<ImportPreview>('import_preview', { text }),
   launchProgram: (key: string, index: number) => invoke<void>('launch_program', { key, index }),
-  runInstaller: (key: string, uninstall: boolean) => invoke<number | null>('run_installer', { key, uninstall }),
+  /** Says whether the mod is there once its installer closed; null when the list does not tell what to look for. */
+  runInstaller: (key: string, uninstall: boolean) => invoke<boolean | null>('run_installer', { key, uninstall }),
   extraPlan: (key: string, id: string) => invoke<ExtraPlan>('extra_plan', { key, id }),
   installExtra: (key: string, id: string) => invoke<void>('install_extra', { key, id }),
   cancelExtra: () => invoke<void>('cancel_extra'),

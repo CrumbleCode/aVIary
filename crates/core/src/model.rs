@@ -357,6 +357,10 @@ pub struct Installer {
     /// What to press in the installer to take the mod out, when it has no uninstall switch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub uninstall_help: Text,
+    /// Files that are there while the mod is in and gone once it is out, e.g. `{mods}/mod-state.json`
+    /// (one of them is enough). aVIary looks for them after the installer closes; without them it asks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed: Vec<String>,
 }
 
 /// One `key = value` a mod needs in an ini file of another mod (e.g. `vise.ini`). Set when the mod

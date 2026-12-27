@@ -232,6 +232,11 @@ pub fn check_entry_sites(
             }
             _ => {}
         }
+        for f in v.installer.iter().flat_map(|i| &i.placed) {
+            if let Err(e) = crate::paths::TokenPath::parse(f) {
+                p.push(format!("{tag}: installer placed '{f}': {e}"));
+            }
+        }
         for l in &v.launch {
             if !archive::is_program(&l.from) {
                 p.push(format!("{tag}: launch '{}' must be an .exe", l.from));
