@@ -188,19 +188,40 @@ impl AppConfig {
         self.installs.iter().find(|i| &i.id == id)
     }
 
-    /// Adds an install, or updates the one with the same exe. Makes it active when none is.
-    pub fn upsert_install(&mut self, install: Install) -> String {
-        let id = install.id.clone();
-        if let Some(existing) = self.installs.iter_mut().find(|i| i.id == id) {
+    /// Adds an install, or updates the one with the same id or exe (case-insensitive), keeping the
+    /// existing id so profiles, state and the active choice stay attached to it.
+    pub fn upsert_install(&mut self, mut install: Install) -> String {
+        if let Some(existing) = self
+            .installs
+            .iter_mut()
+            .find(|i| i.id == install.id || same_exe(&i.exe, &install.exe))
+        {
+            let id = existing.id.clone();
+            install.id = id.clone();
             *existing = install;
-        } else {
-            self.installs.push(install);
+            if self.active.is_none() {
+                self.active = Some(id.clone());
+            }
+            return id;
         }
+        let id = install.id.clone();
+        self.installs.push(install);
         if self.active.is_none() {
             self.active = Some(id.clone());
         }
         id
     }
+}
+
+/// Whether two exe paths name the same program, as Windows paths are case-insensitive.
+pub fn same_exe(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        normalize(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase()
+    };
+    key(a) == key(b)
 }
 
 /// Writes JSON through a temporary file and a rename, so a crash never leaves half a file.

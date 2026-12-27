@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::build_root;
 use crate::model::BuildDef;
-use crate::paths::expand_build_template;
+use crate::paths::{expand_build_template, normalize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Detected {
@@ -170,9 +170,25 @@ fn beside_known_exe(path: &Path, builds: &[BuildDef]) -> bool {
         .any(|e| dir.join(e).is_file())
 }
 
-/// Native LarpMoreBetter 0.9+ keeps `larp.exe` and its runtime at the install root; the older
-/// 0.8.x releases hosted `larp.exe` in `bin\` with the launcher in the root.
+fn existing_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    let direct = dir.join(name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+        (e.file_name().to_string_lossy().eq_ignore_ascii_case(name) && e.path().is_file())
+            .then(|| e.path())
+    })
+}
+
+fn file_named(dir: &Path, name: &str) -> bool {
+    existing_file(dir, name).is_some()
+}
+
+/// Native LarpMoreBetter 0.9+ keeps `larp.exe`, its launcher and its runtime at the install root;
+/// the older 0.8.x releases hosted `larp.exe` in `bin\` with the launcher in the root.
 pub fn is_native_lmb(path: &Path) -> bool {
+    let path = normalize(path);
     if !path
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe"))
@@ -180,20 +196,17 @@ pub fn is_native_lmb(path: &Path) -> bool {
         return false;
     }
     path.parent().is_some_and(|dir| {
-        [
-            "larp-launcher.exe",
-            "release-manifest.json",
-            "larp_runtime.dll",
-            "larp_hal.dll",
-        ]
-        .iter()
-        .any(|f| dir.join(f).is_file())
+        file_named(dir, "larp-launcher.exe")
+            && ["release-manifest.json", "larp_runtime.dll", "larp_hal.dll"]
+                .iter()
+                .any(|f| file_named(dir, f))
     })
 }
 
 /// The native install's `larp.exe` when `path` is the legacy hosted `bin\larp.exe` beside it.
 /// Native 0.9+ wins over the old hosted exe that may still be left in `bin\`.
 pub fn native_lmb_for(path: &Path) -> Option<PathBuf> {
+    let path = normalize(path);
     if !path
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe"))
@@ -204,8 +217,8 @@ pub fn native_lmb_for(path: &Path) -> Option<PathBuf> {
     if !dir.file_name()?.eq_ignore_ascii_case("bin") {
         return None;
     }
-    let native = dir.parent()?.join("larp.exe");
-    (native.is_file() && is_native_lmb(&native)).then_some(native)
+    let native = existing_file(dir.parent()?, "larp.exe")?;
+    is_native_lmb(&native).then_some(native)
 }
 
 /// Recognises a file as a build exe.
@@ -688,20 +701,51 @@ mod tests {
 
     #[test]
     fn native_lmb_only_resolves_to_the_install_root() {
-        for marker in [
-            "larp-launcher.exe",
-            "release-manifest.json",
-            "larp_runtime.dll",
-        ] {
+        for marker in ["release-manifest.json", "larp_runtime.dll", "larp_hal.dll"] {
             let t = tempfile::tempdir().unwrap();
             let root = t.path().join("LarpMoreBetter");
             touch(&root.join("larp.exe"));
+            touch(&root.join("larp-launcher.exe"));
             touch(&root.join(marker));
+            assert!(is_native_lmb(&root.join("larp.exe")), "{marker}");
             let d = identify(&root.join("larp.exe"), &builds()).unwrap();
             assert_eq!(d.build_id, "larp-more-better", "{marker}");
             assert_eq!(d.exe, root.join("larp.exe"), "{marker}");
             assert_eq!(resolve_folder(&root, &builds()).len(), 1, "{marker}");
         }
+    }
+
+    #[test]
+    fn launcher_at_root_without_a_runtime_marker_is_not_treated_as_native_lmb() {
+        // Hosted 0.8.x has larp-launcher.exe in the root too; only the 0.9+ runtime files mark a
+        // native root install. A plain larpcity root with its launcher stays larpcity.
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpCeption");
+        touch(&root.join("larp.exe"));
+        touch(&root.join("larp-launcher.exe"));
+        assert!(!is_native_lmb(&root.join("larp.exe")));
+        let d = identify(&root.join("larp.exe"), &builds()).unwrap();
+        assert_eq!(d.build_id, "larpcity");
+    }
+
+    #[test]
+    fn native_lmb_recognition_ignores_case_and_dot_segments() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpMoreBetter");
+        touch(&root.join("LARP.EXE"));
+        touch(&root.join("LARP-LAUNCHER.EXE"));
+        touch(&root.join("Larp_Runtime.DLL"));
+        assert!(is_native_lmb(&root.join("LARP.EXE")));
+        assert!(is_native_lmb(&root.join(".").join("LARP.EXE")));
+        touch(&root.join("BIN").join("LARP.EXE"));
+        assert_eq!(
+            native_lmb_for(&root.join("BIN").join("LARP.EXE")),
+            Some(root.join("LARP.EXE"))
+        );
+        assert_eq!(
+            native_lmb_for(&root.join("BIN").join(".").join("LARP.EXE")),
+            Some(root.join("LARP.EXE"))
+        );
     }
 
     #[test]
