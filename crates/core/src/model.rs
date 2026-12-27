@@ -19,7 +19,9 @@ pub struct BuildsFile {
 pub struct BuildDef {
     pub id: String,
     pub name: String,
-    /// Executable names that identify this build, e.g. `larp.exe`.
+    /// Executable names that identify this build, e.g. `larp.exe`. `*` and `?` match a family of
+    /// forks by name (`vodka*.exe`), and `!` patterns exclude names (`!*launcher*.exe`). An exact
+    /// name in any build wins over a pattern.
     pub exe: Vec<String>,
     /// Folders the build loads mods from. Tokens: `{exe}`, `{root}`, `{localappdata}`.
     /// The first one is where aVIary puts mods (`{mods}` in install rules).
