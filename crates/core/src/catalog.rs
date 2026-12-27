@@ -210,20 +210,28 @@ fn fetch_index(
     } else {
         &[]
     };
-    let (body, stale) = fetch_cached(http, dirs, &format!("{name}.json"), url, raw_header)?;
-    let sig = match public_key {
-        Some(pk) => {
-            let (sig, _) = fetch_cached(
-                http,
-                dirs,
-                &format!("{name}.json.sig"),
-                &sig_url(url),
-                raw_header,
-            )?;
-            crypto::verify(pk, &body, &String::from_utf8_lossy(&sig))?;
-            Some(sig)
+    let body_name = format!("{name}.json");
+    let (body, sig, stale) = match public_key {
+        None => {
+            let (body, stale) = fetch_cached(http, dirs, &body_name, url, raw_header)?;
+            (body, None, stale)
         }
-        None => None,
+        Some(pk) => {
+            // The list and its signature are two requests, and the second does not depend on the
+            // first: both go out at once.
+            let sig_name = format!("{name}.json.sig");
+            let sig_url = sig_url(url);
+            let (body, sig) = std::thread::scope(|sc| {
+                let sig = sc.spawn(|| fetch_cached(http, dirs, &sig_name, &sig_url, raw_header));
+                let body = fetch_cached(http, dirs, &body_name, url, raw_header);
+                let sig = sig.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                (body, sig)
+            });
+            let (body, stale) = body?;
+            let (sig, _) = sig?;
+            crypto::verify(pk, &body, &String::from_utf8_lossy(&sig))?;
+            (body, Some(sig), stale)
+        }
     };
     let index: Index =
         serde_json::from_slice(&body).map_err(|e| Error::Invalid(format!("index: {e}")))?;
@@ -713,6 +721,7 @@ mod tests {
     use super::*;
     use crate::model::Claims;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Serves fixed bodies by URL; a missing URL is a network failure.
     struct FakeHttp(Mutex<BTreeMap<String, Vec<u8>>>);
@@ -751,6 +760,70 @@ mod tests {
         ) -> Result<()> {
             unreachable!()
         }
+    }
+
+    /// Answers the list and its signature. The list waits, briefly, for the signature request:
+    /// `met` says whether both were asked for at the same time.
+    struct TogetherHttp {
+        body: Vec<u8>,
+        sig: Vec<u8>,
+        sig_asking: AtomicBool,
+        met: AtomicBool,
+    }
+
+    impl Http for TogetherHttp {
+        fn get(&self, url: &str, _: &[(&str, &str)], _: Option<&str>) -> Result<Fetched> {
+            if url.ends_with(".sig") {
+                self.sig_asking.store(true, Ordering::SeqCst);
+                return Ok(Fetched::Body {
+                    bytes: self.sig.clone(),
+                    etag: None,
+                });
+            }
+            for _ in 0..1000 {
+                if self.sig_asking.load(Ordering::SeqCst) {
+                    self.met.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Ok(Fetched::Body {
+                bytes: self.body.clone(),
+                etag: None,
+            })
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &Path,
+            _: u64,
+            _: crate::net::Progress,
+        ) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn the_list_and_its_signature_are_asked_for_at_the_same_time() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        let body = list("now");
+        let sig = crypto::sign(&secret, &body).unwrap();
+        let http = TogetherHttp {
+            body,
+            sig: sig.into_bytes(),
+            sig_asking: AtomicBool::new(false),
+            met: AtomicBool::new(false),
+        };
+        let urls = [CDN.to_string()];
+        let (i, _) = load_index(&http, &dirs, "official-index", &urls, Some(&public)).unwrap();
+        assert_eq!(i.generated, "now");
+        assert!(
+            http.met.load(Ordering::SeqCst),
+            "the list was asked for before its signature request went out"
+        );
     }
 
     fn list(generated: &str) -> Vec<u8> {
