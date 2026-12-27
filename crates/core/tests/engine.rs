@@ -717,6 +717,113 @@ fn foreign_files_and_safe_mode() {
 }
 
 #[test]
+fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
+    let w = World::new("vodka");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let exe_dir = w.install.exe_dir();
+    for (f, body) in [
+        ("plugins/speedo.asi", "p"),
+        ("plugins/speedo.ini", "settings, not a mod file"),
+        ("plugins/.disabled/old.asi", "VISE's own off folder"),
+        ("packages/pets/vise.mod.json", "{}"),
+        ("packages/pets/scripts/main.luau", "x"),
+        ("packages/notes/readme.txt", "no package"),
+    ] {
+        let p = exe_dir.join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    }
+    let before = snapshot(&exe_dir);
+    let seen: Vec<(String, String)> = w
+        .engine
+        .foreign(t)
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.path.contains("plugins/") || f.path.contains("packages/"))
+        .map(|f| (f.path, f.name))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("{exe}/packages/pets/vise.mod.json".into(), "pets".into()),
+            ("{exe}/plugins/speedo.asi".into(), "speedo.asi".into()),
+        ]
+    );
+
+    for (path, file) in [
+        (
+            "{exe}/packages/pets/vise.mod.json",
+            "packages/pets/vise.mod.json",
+        ),
+        ("{exe}/plugins/speedo.asi", "plugins/speedo.asi"),
+    ] {
+        w.engine.set_foreign_enabled(t, path, false).unwrap();
+        assert!(!exe_dir.join(file).exists());
+        assert!(exe_dir.join(format!("{file}.off")).is_file());
+        let f = w.engine.foreign(t).unwrap();
+        assert!(!f.iter().find(|f| f.path == path).unwrap().enabled);
+        w.engine.set_foreign_enabled(t, path, true).unwrap();
+    }
+    assert_eq!(snapshot(&exe_dir), before);
+
+    // Nothing else in those folders may be touched.
+    for path in [
+        "{exe}/plugins/speedo.ini",
+        "{exe}/packages/pets/scripts/main.luau",
+        "{exe}/plugins/.disabled/old.asi",
+    ] {
+        assert!(
+            w.engine.set_foreign_enabled(t, path, false).is_err(),
+            "{path}"
+        );
+    }
+
+    // "Play without mods" takes them along and puts them back.
+    w.engine.safe_mode_on(t).unwrap();
+    assert!(!exe_dir.join("plugins/speedo.asi").exists());
+    assert!(!exe_dir.join("packages/pets/vise.mod.json").exists());
+    w.engine.safe_mode_off(t).unwrap();
+    assert_eq!(snapshot(&exe_dir), before);
+}
+
+/// Says yes to every name in a fixed list of running programs.
+struct Running(&'static str);
+impl ProcessProbe for Running {
+    fn running(&self, names: &[String]) -> Vec<String> {
+        names.iter().filter(|n| *n == self.0).cloned().collect()
+    }
+}
+
+#[test]
+fn a_renamed_vodka_fork_is_seen_running_and_opens_its_own_launcher() {
+    let mut w = World::new("vodka");
+    let dir = w.install.exe_dir();
+    let exe = dir.join("vodka-next.exe");
+    fs::rename(&w.install.exe, &exe).unwrap();
+    w.install.exe = exe;
+    let _ = fs::remove_file(dir.join("vodka-launcher.exe"));
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    assert_eq!(w.engine.play_target(t), None);
+    let launcher = dir.join("vodka-next-launcher.exe");
+    fs::write(&launcher, b"x").unwrap();
+    assert_eq!(w.engine.play_target(t), Some(launcher));
+
+    assert!(w.engine.guard(t).is_ok());
+    for name in ["vodka-next.exe", "vodka-next-launcher.exe", "vodka.exe"] {
+        w.engine.probe = std::sync::Arc::new(Running(name));
+        assert!(w.engine.guard(t).is_err(), "{name}");
+    }
+}
+
+#[test]
 fn repair_finds_and_fixes_missing_files() {
     let w = World::new("clancy");
     let build = w.build();

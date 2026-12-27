@@ -8,6 +8,7 @@ import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
 import { useFlow } from '../flow/context'
 import { modStatus, useCatalog, useInstalled, useRefresh } from '../hooks/data'
+import { takeovers } from '../takeover'
 
 export function MyMods({
   onOpen,
@@ -49,6 +50,10 @@ export function MyMods({
     return c && modStatus(c, data) === 'update'
   })
   const problems = data.repair.problems
+  const known = takeovers(
+    data.foreign.map((f) => f.path),
+    (catalog.data?.mods ?? []).filter((m) => !data.state.mods[m.key]),
+  )
   // One mod that can't be updated doesn't stop the others; "Try again" only retries the ones that failed.
   const updateAll = () => {
     let left = updatable.map((m) => ({ key: m.key, name: m.name }))
@@ -253,7 +258,13 @@ export function MyMods({
                     {f.path}
                     {f.off_for ? ` · ${t('mymods.offFor', { host: f.off_for })}` : ''}
                   </span>
+                  {known.has(f.path) && <span className="muted">{t('mymods.looksLike', { mod: known.get(f.path)!.entry.name })}</span>}
                 </div>
+                {known.has(f.path) && (
+                  <button type="button" className="btn-secondary" title={t('mymods.takeOverHelp')} onClick={() => flow.install(known.get(f.path)!)}>
+                    {t('mymods.takeOver')}
+                  </button>
+                )}
                 <Toggle
                   checked={f.enabled}
                   label={f.name}

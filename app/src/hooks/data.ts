@@ -22,14 +22,29 @@ export function useBoot() {
 let catalogLoaded = false
 
 /**
- * The mod catalog. The first load uses what the app already has; later loads (every 10 minutes,
- * and when the window comes back after 5) ask the sources again, which costs little: unchanged
- * lists answer "not modified".
+ * The mod catalog. After start the saved list is shown at once (no network wait) and the sources
+ * are asked right after, on screen; later loads (every 10 minutes, and when the window comes back
+ * after 5) ask the sources again, which costs little: unchanged lists answer "not modified".
  */
 export function useCatalog(enabled = true) {
+  const qc = useQueryClient()
   return useQuery({
     queryKey: keys.catalog,
     queryFn: async () => {
+      if (!catalogLoaded) {
+        const saved = await api.catalogCached().catch(() => null)
+        if (saved) {
+          catalogLoaded = true
+          // The saved list is on screen now; ask the sources right behind it and swap in the answer.
+          window.setTimeout(() => {
+            void api
+              .catalog(true)
+              .then((fresh) => qc.setQueryData(keys.catalog, fresh))
+              .catch(() => {})
+          }, 0)
+          return saved
+        }
+      }
       const c = await api.catalog(catalogLoaded)
       catalogLoaded = true
       return c

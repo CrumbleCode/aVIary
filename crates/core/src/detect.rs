@@ -114,14 +114,83 @@ pub fn scan(
     found
 }
 
+/// How a file name relates to a build's `exe` list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExeMatch {
+    /// The name is listed as is.
+    Exact,
+    /// The name fits a family pattern (`vodka*.exe`): a fork that renamed the exe.
+    Pattern,
+    /// Not this build (or excluded by a `!` pattern).
+    None,
+}
+
+fn pattern_matches(pattern: &str, name_lower: &str) -> bool {
+    globset::GlobBuilder::new(&pattern.to_lowercase())
+        .literal_separator(true)
+        .build()
+        .map(|g| g.compile_matcher().is_match(name_lower))
+        .unwrap_or(false)
+}
+
+fn exe_match(build: &BuildDef, name_lower: &str) -> ExeMatch {
+    // `!` patterns exclude names, e.g. the launcher a fork ships beside its game exe.
+    let excluded = build
+        .exe
+        .iter()
+        .filter_map(|p| p.strip_prefix('!'))
+        .any(|neg| pattern_matches(neg, name_lower));
+    if excluded {
+        return ExeMatch::None;
+    }
+    let mut hit = ExeMatch::None;
+    for p in &build.exe {
+        if p.starts_with('!') {
+            continue;
+        }
+        if p.eq_ignore_ascii_case(name_lower) {
+            return ExeMatch::Exact;
+        }
+        if p.contains(['*', '?']) && pattern_matches(p, name_lower) {
+            hit = ExeMatch::Pattern;
+        }
+    }
+    hit
+}
+
+/// Whether the folder of `path` holds a program some build lists by its exact name.
+fn beside_known_exe(path: &Path, builds: &[BuildDef]) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    builds
+        .iter()
+        .flat_map(|b| &b.exe)
+        .filter(|e| !e.contains(['*', '?', '!']))
+        .any(|e| dir.join(e).is_file())
+}
+
 /// Recognises a file as a build exe.
 pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
-    let mut same_exe = builds
+    // Exact names win over a family pattern: Vodka Continued is its own build, not just another VODKA.
+    let mut same_exe: Vec<&BuildDef> = builds
         .iter()
-        .filter(|b| b.exe.iter().any(|e| e.eq_ignore_ascii_case(&name)))
-        .peekable();
-    same_exe.peek()?;
+        .filter(|b| exe_match(b, &name) == ExeMatch::Exact)
+        .collect();
+    if same_exe.is_empty() {
+        same_exe = builds
+            .iter()
+            .filter(|b| exe_match(b, &name) == ExeMatch::Pattern)
+            .collect();
+        // Another program next to one we know by name (a second copy, a tool) is not one more game.
+        if !same_exe.is_empty() && beside_known_exe(path, builds) {
+            return None;
+        }
+    }
+    if same_exe.is_empty() {
+        return None;
+    }
     if !path.is_file() {
         return None;
     }
@@ -444,6 +513,12 @@ mod tests {
                 "vodka.exe",
                 "vodka",
             ),
+            (
+                "vodka-continued",
+                &["vodka-continued.exe", "vodka-continued-launcher.exe"],
+                "vodka-continued.exe",
+                "vodka-continued",
+            ),
         ];
         for (folder, files, exe, id) in cases {
             let r = t.path().join(folder);
@@ -457,6 +532,65 @@ mod tests {
             assert_eq!(found[0].build_id, *id, "{folder}");
             assert_eq!(found[0].exe, r.join(exe), "{folder}");
         }
+    }
+
+    #[test]
+    fn vodka_continued_plays_through_its_own_launcher_and_shares_vodka_mods() {
+        let b = builds();
+        let vc = b.iter().find(|x| x.id == "vodka-continued").unwrap();
+        assert_eq!(vc.family.as_deref(), Some("larp"));
+        assert_eq!(vc.exe, ["vodka-continued.exe"]);
+        assert_eq!(vc.mods_dirs.first().map(String::as_str), Some("{exe}/mods"));
+        assert_eq!(vc.no_mods_env.as_deref(), Some("LARP_NO_MODS"));
+        assert!(
+            vc.processes
+                .iter()
+                .any(|p| p == "vodka-continued-launcher.exe")
+        );
+        let play = vc.play.as_ref().unwrap();
+        assert_eq!(play.path, "{exe}/vodka-continued-launcher.exe");
+        // A mod confirmed on VODKA counts for Vodka Continued through the shared family.
+        assert!(b.iter().any(|x| x.id == "vodka" && x.family == vc.family));
+    }
+
+    #[test]
+    fn any_vodka_fork_is_recognised_by_the_family_pattern() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("vodka-next");
+        fs::create_dir_all(&r).unwrap();
+        fs::write(r.join("vodka-next.exe"), b"x").unwrap();
+        fs::write(r.join("vodka-next-launcher.exe"), b"x").unwrap();
+        let found = resolve_folder(&r, &builds());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].build_id, "vodka");
+        assert_eq!(found[0].exe, r.join("vodka-next.exe"));
+    }
+
+    #[test]
+    fn tools_and_second_copies_are_not_taken_for_a_vodka_fork() {
+        let t = tempfile::tempdir().unwrap();
+        // Tools named after VODKA, without a game next to them.
+        let tools = t.path().join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        for n in [
+            "vodka-setup.exe",
+            "VodkaManager.exe",
+            "vodka-updater.exe",
+            "vodka-uninstall.exe",
+            "vodka-crash-handler.exe",
+        ] {
+            fs::write(tools.join(n), b"x").unwrap();
+        }
+        assert!(resolve_folder(&tools, &builds()).is_empty());
+        // Next to the real program only that one counts.
+        let game = t.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        for n in ["vodka.exe", "vodka-old.exe", "vodka-znver5.exe"] {
+            fs::write(game.join(n), b"x").unwrap();
+        }
+        let found = resolve_folder(&game, &builds());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].exe, game.join("vodka.exe"));
     }
 
     #[test]

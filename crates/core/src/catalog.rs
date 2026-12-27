@@ -253,6 +253,59 @@ fn sig_url(url: &str) -> String {
     }
 }
 
+/// The key the official list must be signed with. Tests and local development may pin another key;
+/// release builds always use the official one.
+pub fn official_key() -> String {
+    std::env::var("AVIARY_OFFICIAL_KEY")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .unwrap_or_else(|| crypto::OFFICIAL_PUBLIC_KEY.to_string())
+}
+
+/// The official list as an earlier run last accepted it (the signed copy kept in the cache),
+/// without going online. `None` when no list has been saved yet or the copy does not check out.
+/// Own sources need the network and come with [`load`].
+pub fn load_cached(dirs: &DataDirs, public_key: Option<&str>) -> Option<Catalog> {
+    let index = last_good(dirs, "official-index", public_key)?;
+    let mut cat = Catalog {
+        builds: default_builds(),
+        mods: vec![],
+        problems: vec![],
+        offline: false,
+        generated: Some(index.generated.clone()),
+    };
+    merge_builds(&mut cat.builds, index.builds);
+    for m in index.mods {
+        cat.mods.push(CatalogMod {
+            key: key_for(OFFICIAL_ID, &m.id),
+            source_id: OFFICIAL_ID.into(),
+            source_name: "aVIary".into(),
+            trust: Trust::Checked,
+            entry: m,
+            fit: BTreeMap::new(),
+        });
+    }
+    Some(finish(cat))
+}
+
+/// Fills in how well every mod fits every build.
+fn finish(mut cat: Catalog) -> Catalog {
+    let fits: Vec<BTreeMap<String, Fit>> = cat
+        .mods
+        .iter()
+        .map(|m| {
+            cat.builds
+                .iter()
+                .map(|b| (b.id.clone(), compat::fit(&cat, m, b)))
+                .collect()
+        })
+        .collect();
+    for (m, f) in cat.mods.iter_mut().zip(fits) {
+        m.fit = f;
+    }
+    cat
+}
+
 /// Loads every enabled source. Problems with one source never stop the others.
 pub fn load(
     http: &dyn Http,
@@ -272,11 +325,7 @@ pub fn load(
         Some(u) => vec![u.clone()],
         None => OFFICIAL_INDEX_URLS.iter().map(|s| s.to_string()).collect(),
     };
-    // Tests and local development may pin another key; release builds always use the official one.
-    let official_key = std::env::var("AVIARY_OFFICIAL_KEY")
-        .ok()
-        .filter(|_| cfg!(debug_assertions))
-        .unwrap_or_else(|| crypto::OFFICIAL_PUBLIC_KEY.to_string());
+    let official_key = official_key();
     match load_index(
         http,
         dirs,
@@ -313,20 +362,7 @@ pub fn load(
             Err(e) => cat.problems.push(problem(&s.id, &s.name, &e)),
         }
     }
-    let fits: Vec<BTreeMap<String, Fit>> = cat
-        .mods
-        .iter()
-        .map(|m| {
-            cat.builds
-                .iter()
-                .map(|b| (b.id.clone(), compat::fit(&cat, m, b)))
-                .collect()
-        })
-        .collect();
-    for (m, f) in cat.mods.iter_mut().zip(fits) {
-        m.fit = f;
-    }
-    cat
+    finish(cat)
 }
 
 fn merge_builds(builds: &mut Vec<BuildDef>, newer: Vec<BuildDef>) {
@@ -663,6 +699,7 @@ pub fn write_signed_index(index: &Index, secret_key: &str, out_dir: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Claims;
     use std::sync::Mutex;
 
     /// Serves fixed bodies by URL; a missing URL is a network failure.
@@ -760,6 +797,109 @@ mod tests {
         std::fs::write(dirs.cache().join("official-index.good.json"), list("evil")).unwrap();
         http.set(CDN, &list("other"));
         assert!(load_index(&http, &dirs, "official-index", &urls, Some(&public)).is_err());
+    }
+
+    /// A signed official list with one mod, saved as the good copy an earlier run left behind.
+    fn save_good_list(dirs: &DataDirs, secret: &str, id: &str) -> Vec<u8> {
+        let v = ModVersion {
+            version: "1.0.0".into(),
+            released: String::new(),
+            asset: Asset {
+                url: format!("https://example.invalid/{id}.zip"),
+                sha256: "0".repeat(64),
+                size: 1,
+            },
+            fallback_assets: vec![],
+            builds: BTreeMap::new(),
+            install: vec![],
+            keep_on_update: vec![],
+            launch: vec![],
+            installer: None,
+            ini: vec![],
+            extras: vec![],
+            reviewed: None,
+            changelog: None,
+            provides: vec![],
+            available: true,
+        };
+        let m = ModEntry {
+            schema: 1,
+            id: id.into(),
+            name: id.into(),
+            author: "test".into(),
+            homepage: "https://example.invalid".into(),
+            license: "MIT".into(),
+            kind: ModKind::Mod,
+            category: vec![],
+            summary: BTreeMap::from([("en".into(), "test mod".into())]),
+            description: BTreeMap::new(),
+            how_to_use: BTreeMap::new(),
+            images: vec![],
+            claims: Claims {
+                files: vec![],
+                hotkeys: vec![],
+            },
+            requires: vec![],
+            conflicts: vec![],
+            extensions: vec![],
+            versions: vec![v],
+            downloads: None,
+            repo_created: None,
+            stars: None,
+            forks: None,
+            external_stats: None,
+        };
+        let body = serde_json::to_vec(&Index {
+            schema: 1,
+            generated: "saved".into(),
+            builds: vec![],
+            mods: vec![m],
+        })
+        .unwrap();
+        let sig = crypto::sign(secret, &body).unwrap();
+        std::fs::create_dir_all(dirs.cache()).unwrap();
+        std::fs::write(dirs.cache().join("official-index.good.json"), &body).unwrap();
+        std::fs::write(
+            dirs.cache().join("official-index.good.json.sig"),
+            sig.as_bytes(),
+        )
+        .unwrap();
+        body
+    }
+
+    #[test]
+    fn the_saved_list_loads_without_the_network() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        save_good_list(&dirs, &secret, "m1");
+
+        let cat = load_cached(&dirs, Some(&public)).unwrap();
+        assert_eq!(cat.mods.len(), 1);
+        assert_eq!(cat.mods[0].key, "m1");
+        assert_eq!(cat.mods[0].entry.id, "m1");
+        assert_eq!(cat.mods[0].trust, Trust::Checked);
+        assert_eq!(cat.generated.as_deref(), Some("saved"));
+        assert!(!cat.offline);
+        // The fit for every build is filled in, like a list that came from the network.
+        assert!(!cat.mods[0].fit.is_empty());
+    }
+
+    #[test]
+    fn a_tampered_or_missing_saved_list_gives_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        assert!(load_cached(&dirs, Some(&public)).is_none());
+
+        save_good_list(&dirs, &secret, "m1");
+        std::fs::write(dirs.cache().join("official-index.good.json"), list("evil")).unwrap();
+        assert!(load_cached(&dirs, Some(&public)).is_none());
+
+        // Another key signed it: refused as well.
+        let (other_secret, _) = crypto::generate_keypair();
+        save_good_list(&dirs, &other_secret, "m1");
+        assert!(load_cached(&dirs, Some(&public)).is_none());
     }
 
     #[test]

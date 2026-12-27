@@ -279,7 +279,19 @@ impl Engine {
 
     /// Refuses to change anything while the game runs.
     pub fn guard(&self, t: Target) -> Result<()> {
-        let running = self.probe.running(&t.build.processes);
+        // A fork may have renamed the program (`vodka-next.exe`): that name counts too.
+        let mut names = t.build.processes.clone();
+        names.extend(
+            t.install
+                .exe
+                .file_name()
+                .map(|n| n.to_string_lossy().into()),
+        );
+        names.extend(
+            fork_launcher(&t.install.exe)
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into())),
+        );
+        let running = self.probe.running(&names);
         if running.is_empty() {
             Ok(())
         } else {
@@ -1509,9 +1521,16 @@ impl Engine {
                 .find(|(p, _)| p.eq_ignore_ascii_case(&base.to_string()))
                 .and_then(|(_, by)| state.mods.get(by))
                 .map(|m| m.name.clone());
+            // A package is known by its folder, not by the manifest every package has.
+            let name = match base.rel.rsplit('/').nth(1) {
+                Some(dir) if base.root == RootToken::Exe && base.file_name() == "vise.mod.json" => {
+                    dir.to_string()
+                }
+                _ => base.file_name().to_string(),
+            };
             out.push(ForeignFile {
                 path: base.to_string(),
-                name: base.file_name().to_string(),
+                name,
                 enabled,
                 size,
                 off_for,
@@ -1552,6 +1571,22 @@ impl Engine {
                     );
                 }
             }
+            for (folder, depth) in [("plugins", 1), ("packages", 2)] {
+                for e in walkdir::WalkDir::new(roots.exe.join(folder))
+                    .min_depth(depth)
+                    .max_depth(depth)
+                    .into_iter()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_type().is_file())
+                {
+                    if let Some(tp) = to_token(&roots, e.path())
+                        && tp.root == RootToken::Exe
+                        && vise_file(tp.rel.trim_end_matches(".off"))
+                    {
+                        consider(tp, e.path());
+                    }
+                }
+            }
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out.dedup_by(|a, b| a.path.eq_ignore_ascii_case(&b.path));
@@ -1572,7 +1607,7 @@ impl Engine {
             && (name.ends_with(".dll") || name.ends_with(".asi")))
             || (tp.root == RootToken::Exe
                 && t.build.exe_files
-                && PROXY_NAMES.contains(&name.as_str()));
+                && (PROXY_NAMES.contains(&name.as_str()) || vise_file(&tp.rel)));
         if !allowed {
             return Err(Error::Invalid(format!(
                 "{path} is not a mod file aVIary may touch"
@@ -2067,7 +2102,28 @@ impl Engine {
         let play = t.build.play.as_ref()?;
         let roots = t.roots();
         let p = crate::paths::expand_build_template(&play.path, &roots.exe, &roots.root);
-        p.is_file().then_some(p)
+        if p.is_file() {
+            return Some(p);
+        }
+        fork_launcher(&t.install.exe).filter(|p| p.is_file())
+    }
+}
+
+/// The launcher a renamed fork ships beside its program: `vodka-next.exe` → `vodka-next-launcher.exe`.
+fn fork_launcher(exe: &Path) -> Option<PathBuf> {
+    let stem = exe.file_stem()?.to_string_lossy();
+    Some(exe.with_file_name(format!("{stem}-launcher.exe")))
+}
+
+/// Files by hand in VISE's folders that aVIary may switch: a plugin right in `plugins`, or the manifest
+/// of a package (`packages/<name>/vise.mod.json`; VISE skips a package folder without it).
+fn vise_file(rel: &str) -> bool {
+    let rel = rel.to_lowercase();
+    let parts: Vec<&str> = rel.split('/').collect();
+    match parts.as_slice() {
+        ["plugins", f] => f.ends_with(".asi") || f.ends_with(".dll"),
+        ["packages", dir, "vise.mod.json"] => !dir.starts_with('.'),
+        _ => false,
     }
 }
 
