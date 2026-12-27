@@ -17,6 +17,7 @@ import { resolveLanguage, setLanguage } from './i18n'
 import { Discover } from './screens/Discover'
 import { Guides } from './screens/Guides'
 import { ModPage } from './screens/ModPage'
+import { replacements } from './replaced'
 import { MyMods } from './screens/MyMods'
 import { Settings } from './screens/Settings'
 import { Wizard } from './screens/Wizard'
@@ -102,7 +103,8 @@ function Shell() {
   const tab = view.name === 'mod' ? view.from : view.name
   const mods = Object.values(installed.data?.state.mods ?? {})
   const catalog = useCatalog(!!installed.data)
-  const updates = (catalog.data?.mods ?? []).filter((m) => modStatus(m, installed.data) === 'update').length
+  const successors = replacements(Object.keys(installed.data?.state.mods ?? {}), installed.data?.state.pinned ?? [], catalog.data?.mods ?? [])
+  const updates = (catalog.data?.mods ?? []).filter((m) => modStatus(m, installed.data) === 'update' && !successors.has(m.key)).length + successors.size
   // Files placed by hand (e.g. a mod you are making yourself) count as well.
   const onCount = mods.filter((m) => m.enabled).length + (installed.data?.foreign ?? []).filter((f) => f.enabled).length
   const safe = !!installed.data?.state.safe_mode

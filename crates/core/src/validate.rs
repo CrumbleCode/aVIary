@@ -161,6 +161,9 @@ pub fn check_entry_sites(
             p.push("a mod cannot be its own extension".into());
         }
     }
+    if m.replaces.contains(&m.id) {
+        p.push("a mod cannot replace itself".into());
+    }
     if m.versions.is_empty() {
         p.push("needs at least one version".into());
     }

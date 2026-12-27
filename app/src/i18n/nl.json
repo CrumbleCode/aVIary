@@ -230,6 +230,7 @@
     "updatesWaiting_other": "{{count}} updates klaar",
     "kept": "versie vastgehouden",
     "runsOn": "draait op {{host}}",
+    "replacedBy": "vervangen door {{name}}",
     "offFor": "uit zolang {{host}} aan staat"
   },
   "settings": {
@@ -331,6 +332,7 @@
     "ownOffForTitle": "De eigen {{file}} van je game staat uit zolang {{host}} aan staat",
     "ownOffForText": "{{host}} heeft een eigen ViceHook, en er kan er maar één in het spel draaien. Wil je de eigen {{file}} van je game weer gebruiken, zet dan {{host}} uit: {{file}} gaat dan vanzelf weer aan.",
     "hostTitleOwn": "{{host}} heeft een eigen {{helper}}",
+    "replaced": "{{name}} komt in de plaats van: {{names}}.",
     "extensionsIn": "Mee geïnstalleerd: {{names}}. Je kunt uitbreidingen in Mijn mods uitzetten of verwijderen.",
     "extensionsFailed": "Kon niet worden gedownload: {{names}}. De mod zelf is geïnstalleerd. Je kunt de uitbreiding zelf installeren via Ontdekken."
   },

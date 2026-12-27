@@ -8,6 +8,7 @@ import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
 import { useFlow } from '../flow/context'
 import { modStatus, useCatalog, useInstalled, useRefresh } from '../hooks/data'
+import { replacements } from '../replaced'
 import { takeovers } from '../takeover'
 
 export function MyMods({
@@ -45,10 +46,12 @@ export function MyMods({
 
   const mods = Object.values(data.state.mods).sort((a, b) => Number(a.kind === 'framework') - Number(b.kind === 'framework') || a.name.localeCompare(b.name))
   const catalogMod = (m: InstalledMod) => catalog.data?.mods.find((c) => c.key === m.key)
-  const updatable = mods.filter((m) => {
+  const successors = replacements(Object.keys(data.state.mods), data.state.pinned ?? [], catalog.data?.mods ?? [])
+  const hasUpdate = (m: InstalledMod) => {
     const c = catalogMod(m)
-    return c && modStatus(c, data) === 'update'
-  })
+    return successors.has(m.key) || (!!c && modStatus(c, data) === 'update')
+  }
+  const updatable = mods.filter(hasUpdate)
   const problems = data.repair.problems
   const known = takeovers(
     data.foreign.map((f) => f.path),
@@ -162,7 +165,7 @@ export function MyMods({
         <ul className="mod-list">
           {mods.map((m) => {
             const c = catalogMod(m)
-            const hasUpdate = c && modStatus(c, data) === 'update'
+            const next = successors.get(m.key)
             return (
               <li key={m.key} className={m.enabled ? 'mod-row' : 'mod-row off'}>
                 <div className="row-thumb">
@@ -175,11 +178,12 @@ export function MyMods({
                     {data.state.pinned?.includes(m.key) && ` · ${t('mymods.kept')}`}
                     {m.kind === 'framework' && ` · ${t('discover.helper')}`}
                     {m.host && ` · ${t('mymods.runsOn', { host: data.state.mods[m.host.key]?.name ?? m.host.key })}`}
+                    {next && ` · ${t('mymods.replacedBy', { name: next.entry.name })}`}
                     {!m.enabled && m.off_for && ` · ${t('mymods.offFor', { host: data.state.mods[m.off_for]?.name ?? m.off_for })}`}
                     {m.source !== 'official' && ` · ${t('mymods.fromSource', { source: c?.source_name ?? m.source })}`}
                   </span>
                 </button>
-                {hasUpdate && (
+                {hasUpdate(m) && (
                   <button type="button" className="btn-primary small" onClick={() => flow.update(m.key, m.name)}>
                     {t('discover.update')}
                   </button>

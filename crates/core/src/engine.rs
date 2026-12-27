@@ -93,6 +93,9 @@ pub struct PlannedMod {
     /// Key of the mod it adds to, when it comes along with that one (`ModEntry::extensions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_of: Option<String>,
+    /// Keys of installed mods it takes the place of (`ModEntry::replaces`): they go, in the same step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
 }
 
 /// Free space kept spare when a large download is checked against the disk.
@@ -200,6 +203,9 @@ pub struct Report {
     /// Extensions that could not be downloaded; the mod itself is in, and its next update tries again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions_failed: Vec<String>,
+    /// Mods that went because another one took their place: that one's name, and theirs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub replaced: BTreeMap<String, Vec<String>>,
 }
 
 /// A program aVIary may start for the user, checked against what was installed.
@@ -352,16 +358,25 @@ impl Engine {
                 &mut plan,
                 &mut visiting,
             )?;
-            if plan.blocked.is_none() {
-                self.plan_extensions(
-                    t,
-                    catalog,
-                    &state,
-                    root,
-                    &stand_ins,
-                    &mut plan,
-                    &mut visiting,
-                );
+            // The mod itself, and mods it needs that are brought up to date with it.
+            let updated: Vec<&CatalogMod> = plan
+                .steps
+                .iter()
+                .filter(|s| s.dependency && s.action == Action::Update)
+                .filter_map(|s| catalog.get(&s.key))
+                .collect();
+            for cm in std::iter::once(root).chain(updated) {
+                if plan.blocked.is_none() {
+                    self.plan_extensions(
+                        t,
+                        catalog,
+                        &state,
+                        cm,
+                        &stand_ins,
+                        &mut plan,
+                        &mut visiting,
+                    );
+                }
             }
             let before = stand_ins.len();
             for s in &plan.steps {
@@ -476,7 +491,12 @@ impl Engine {
         }
 
         // Conflicts: claimed files and literal targets against mods that are on and not being replaced.
-        let planned: HashSet<&str> = plan.steps.iter().map(|s| s.key.as_str()).collect();
+        let planned: HashSet<&str> = plan
+            .steps
+            .iter()
+            .flat_map(|s| std::iter::once(&s.key).chain(&s.replaces))
+            .map(|k| k.as_str())
+            .collect();
         for step in plan
             .steps
             .iter()
@@ -700,6 +720,7 @@ impl Engine {
                             trust: dep.trust,
                             kind: dep.entry.kind,
                             extension_of: None,
+                            replaces: vec![],
                         });
                     }
                 }
@@ -735,6 +756,7 @@ impl Engine {
             trust: cm.trust,
             kind: cm.entry.kind,
             extension_of: None,
+            replaces: replaced_by(cm, state),
         });
         Ok(())
     }
@@ -801,6 +823,7 @@ impl Engine {
                     let targets = claimed_targets(cm, &s.version, state);
                     state.mods.values().any(|m| {
                         m.enabled
+                            && !s.replaces.contains(&m.key)
                             && (cm.entry.conflicts.contains(&m.id)
                                 || m.claims
                                     .iter()
@@ -959,6 +982,7 @@ impl Engine {
                 first.push(h.clone());
             }
         }
+        let mut extra_dirs = vec![];
         for key in &first {
             if let Some(mut m) = state.mods.get(key).cloned()
                 && m.enabled
@@ -978,6 +1002,29 @@ impl Engine {
             let cm = catalog
                 .get(&s.key)
                 .ok_or_else(|| Error::NotFound(s.key.clone()))?;
+            // What it takes the place of goes first: the two often hold the same files.
+            let mut gone: Vec<InstalledMod> = vec![];
+            for k in &s.replaces {
+                let Some(old) = state.mods.get(k).cloned() else {
+                    continue;
+                };
+                state.rename_key(k, &s.key);
+                take_out(
+                    &mut tx,
+                    &self.dirs,
+                    &mut state,
+                    &roots,
+                    &old,
+                    &mut report,
+                    &mut extra_dirs,
+                )?;
+                report
+                    .replaced
+                    .entry(s.name.clone())
+                    .or_default()
+                    .push(old.name.clone());
+                gone.push(old);
+            }
             match s.action {
                 Action::Nothing => {}
                 Action::Enable => {
@@ -1014,7 +1061,11 @@ impl Engine {
                         )?);
                         state.mods.remove(&s.key);
                     }
-                    let enabled = old.as_ref().is_none_or(|o| o.enabled);
+                    // In the place of mods that were all off, it is off too.
+                    let enabled = match &old {
+                        Some(o) => o.enabled,
+                        None => gone.is_empty() || gone.iter().any(|g| g.enabled),
+                    };
                     let mut m = deploy(
                         &mut tx,
                         &self.dirs,
@@ -1067,7 +1118,10 @@ impl Engine {
                             m.extensions.push(x.key.clone());
                         }
                     }
-                    if s.extension_of.is_some() {
+                    if old.is_none() && !enabled {
+                        m.off_with = gone.iter().find_map(|g| g.off_with.clone());
+                    }
+                    if s.extension_of.is_some() && gone.is_empty() {
                         report.extensions.push(m.name.clone());
                     }
                     report
@@ -1108,6 +1162,7 @@ impl Engine {
         }
         report.moved_on.retain(|_, names| !names.is_empty());
         tx.commit(&state)?;
+        self.remove_extra_dirs(&extra_dirs);
         // Keep the two newest library versions of what changed.
         for s in steps.iter().filter(|s| s.action == Action::Update) {
             let _ = library::prune(&self.dirs, &s.key, &[&s.version], 2);
@@ -1164,6 +1219,7 @@ impl Engine {
                     trust: cm.trust,
                     kind: cm.entry.kind,
                     extension_of: None,
+                    replaces: vec![],
                 });
             } else {
                 stamp.push((m.key.clone(), spec));
@@ -1377,6 +1433,13 @@ impl Engine {
         version: Option<&str>,
         progress: Progress,
     ) -> Result<Report> {
+        // A mod that another one took the place of: that one comes in instead. Gone already when the mod
+        // both belong to was updated just before.
+        let key = match catalog.replacement(key) {
+            Some(_) if !self.state(t)?.mods.contains_key(key) => return Ok(Report::default()),
+            Some(cm) => cm.key.as_str(),
+            None => key,
+        };
         let plan = self.plan_install(t, catalog, key, version)?;
         if let Some(why) = plan.blocked {
             return Err(Error::Conflict(why));
@@ -1452,24 +1515,15 @@ impl Engine {
             } else {
                 state.mods[k].clone()
             };
-            report.changed_files.extend(remove_files(
+            take_out(
                 &mut tx,
                 &self.dirs,
                 &mut state,
                 &roots,
                 &mm,
-                &HashSet::new(),
-            )?);
-            restore_backups(&mut tx, &self.dirs, &mut state, &roots, k)?;
-            for mut x in mm.extras.clone() {
-                crate::ini::apply(&mut tx, &roots, &mut x.ini, false)?;
-                extra_dirs.push(x.dir);
-            }
-            state.mods.remove(k);
-            for l in state.lists.iter_mut() {
-                l.mods.retain(|x| x != k);
-            }
-            state.pinned.remove(k);
+                &mut report,
+                &mut extra_dirs,
+            )?;
             report.done.push(format!("uninstall:{k}"));
         }
         settle(&mut tx, &self.dirs, &mut state, &roots, &mut report)?;
@@ -1477,12 +1531,16 @@ impl Engine {
             sm.ours.retain(|k| state.mods.contains_key(k));
         }
         tx.commit(&state)?;
-        for d in extra_dirs {
-            if let Err(e) = crate::extras::remove_extra_dir(&self.dirs, &d) {
+        self.remove_extra_dirs(&extra_dirs);
+        Ok(report)
+    }
+
+    fn remove_extra_dirs(&self, dirs: &[PathBuf]) {
+        for d in dirs {
+            if let Err(e) = crate::extras::remove_extra_dir(&self.dirs, d) {
                 tracing::warn!("could not remove an extra's folder: {e}");
             }
         }
-        Ok(report)
     }
 
     // ----- manually placed files -------------------------------------------------------------------
@@ -2352,6 +2410,32 @@ fn remove_files(
     Ok(changed)
 }
 
+/// Takes an installed mod out: its files, what it had moved aside comes back, and it leaves the lists.
+fn take_out(
+    tx: &mut Tx,
+    dirs: &DataDirs,
+    state: &mut InstallState,
+    roots: &Roots,
+    m: &InstalledMod,
+    report: &mut Report,
+    extra_dirs: &mut Vec<PathBuf>,
+) -> Result<()> {
+    report
+        .changed_files
+        .extend(remove_files(tx, dirs, state, roots, m, &HashSet::new())?);
+    restore_backups(tx, dirs, state, roots, &m.key)?;
+    for mut x in m.extras.clone() {
+        crate::ini::apply(tx, roots, &mut x.ini, false)?;
+        extra_dirs.push(x.dir);
+    }
+    state.mods.remove(&m.key);
+    for l in state.lists.iter_mut() {
+        l.mods.retain(|x| *x != m.key);
+    }
+    state.pinned.remove(&m.key);
+    Ok(())
+}
+
 /// Puts back the files a mod's install moved aside.
 fn restore_backups(
     tx: &mut Tx,
@@ -2781,8 +2865,18 @@ fn same_project<'a>(
     })
 }
 
+/// Installed mods that `cm` takes the place of. One kept at its version on purpose stays.
+fn replaced_by(cm: &CatalogMod, state: &InstallState) -> Vec<String> {
+    cm.entry
+        .replaces
+        .iter()
+        .map(|id| helper_key(&cm.source_id, id))
+        .filter(|k| *k != cm.key && state.mods.contains_key(k) && !state.pinned.contains(k))
+        .collect()
+}
+
 /// The key of helper `id` as `requires` holds it for a mod from `source`.
-fn helper_key(source: &str, id: &str) -> String {
+pub(crate) fn helper_key(source: &str, id: &str) -> String {
     if source == crate::catalog::OFFICIAL_ID {
         id.to_string()
     } else {

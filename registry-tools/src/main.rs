@@ -1107,6 +1107,16 @@ fn validate_cmd(dir: &Path, download: bool, only: &[PathBuf], community: bool) -
                 _ => {}
             }
         }
+        for x in &m.replaces {
+            match reg.mods.iter().find(|(_, o)| o.id == *x) {
+                None => p.push(format!("replaces '{x}', which is not in the registry")),
+                // Both in the list would let players install the old one again.
+                Some((_, o)) if o.versions.iter().any(|v| v.available) => p.push(format!(
+                    "replaces '{x}', which can still be downloaded: set its versions to available: false"
+                )),
+                _ => {}
+            }
+        }
         for r in &m.requires {
             if !reg.mods.iter().any(|(_, o)| o.id == r.id) {
                 p.push(format!("requires '{}', which is not in the registry", r.id));
@@ -1380,6 +1390,7 @@ fn draft(
         requires: vec![],
         conflicts: vec![],
         extensions: vec![],
+        replaces: vec![],
         versions: vec![ModVersion {
             version,
             released,

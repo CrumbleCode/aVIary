@@ -47,6 +47,8 @@ export interface ModEntry {
   conflicts: string[]
   /** Mods that add to this one; they are installed along with it. */
   extensions?: string[]
+  /** Older mods this one takes the place of. */
+  replaces?: string[]
   versions: ModVersion[]
   downloads?: number
   repo_created?: string
@@ -223,6 +225,8 @@ export interface PlannedMod {
   dependency: boolean
   /** The mod it comes along with, as an extension. */
   extension_of?: string
+  /** Installed mods that go because this one takes their place. */
+  replaces?: string[]
   trust: Trust
   kind: 'mod' | 'framework'
 }
@@ -261,6 +265,8 @@ export interface Report {
   /** Extensions that came along with a mod, by name, and those that could not be downloaded. */
   extensions?: string[]
   extensions_failed?: string[]
+  /** Mods that went because another one took their place: that one's name, and theirs. */
+  replaced?: Record<string, string[]>
 }
 
 export interface SourceView {
