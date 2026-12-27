@@ -489,7 +489,7 @@ code.block { display: block; margin-top: 4px; word-break: break-all; }
 .fav-pill:active { transform: scale(0.94); }
 .fav-pill svg, .fav-button svg { flex: none; transition: fill 0.15s; }
 .fav-pill.on svg, .fav-button.on svg { fill: currentColor; }
-.fav-pill.on { background: #eef1f7; border-color: #eef1f7; color: #0a0c11; }
+.fav-pill.on { background: #eef1f7; border-color: rgb(10 12 17 / 0.55); box-shadow: 0 0 0 2px rgb(10 12 17 / 0.55); color: #0a0c11; }
 .fav-button.on { border-color: var(--text); }
 .fav-button .fav-count { padding-left: 10px; border-left: 1px solid var(--border-strong); color: var(--text-2); }
 .fav-count { font-variant-numeric: tabular-nums; }

@@ -167,7 +167,7 @@ mod tests {
         assert!(f.counts(&c).is_err());
         // Added and taken back before the service heard of it: it hears the last word.
         f.set("eatme", "Eat Me", false).unwrap();
-        assert_eq!(f.load().unsent["eatme"], false);
+        assert!(!f.load().unsent["eatme"]);
         assert!(f.list().is_empty());
     }
 }
