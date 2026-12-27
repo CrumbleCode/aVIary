@@ -1707,18 +1707,17 @@ fn with_replaced(w: &mut World) {
     add("homes-3", &["inside"], "1.0.0", &["c.json", "gone.json"]);
 }
 
-fn replace_them(w: &mut World) {
-    let z = |w: &World, n: &str, d: &[(&str, &[u8])]| zip(&w.root.join("zips").join(n), d);
-    let i = z(w, "inside-2.zip", &[("inside.asi", b"2.0.0")]);
+fn replace_them(catalog: &mut Catalog, root: &Path) {
+    let z = |n: &str, d: &[(&str, &[u8])]| zip(&root.join("zips").join(n), d);
+    let i = z("inside-2.zip", &[("inside.asi", b"2.0.0")]);
     let h = z(
-        w,
         "homes-1.zip",
         &[("a.json", b"new"), ("b.json", b"new"), ("c.json", b"new")],
     );
-    let s = z(w, "shops-1.zip", &[("shop.json", b"shop")]);
+    let s = z("shops-1.zip", &[("shop.json", b"shop")]);
     let to = "{mods}/homes/";
-    w.catalog.mods.retain(|m| m.key == "inside");
-    let m = &mut w.catalog.mods[0].entry;
+    catalog.mods.retain(|m| m.key == "inside");
+    let m = &mut catalog.mods[0].entry;
     m.versions
         .push(version("2.0.0", i, &[("inside.asi", to)], &[]));
     m.extensions = vec!["homes".into(), "shops".into()];
@@ -1733,8 +1732,8 @@ fn replace_them(w: &mut World) {
     homes.entry.requires[0].min = Some("2.0.0".into());
     homes.entry.conflicts = vec!["homes-2".into(), "homes-3".into()];
     homes.entry.replaces = homes.entry.conflicts.clone();
-    w.catalog.mods.push(homes);
-    w.catalog.mods.push(entry(
+    catalog.mods.push(homes);
+    catalog.mods.push(entry(
         "shops",
         ModKind::Mod,
         &[],
@@ -1766,7 +1765,7 @@ fn an_update_brings_what_took_the_place_of_old_extensions() {
             w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
         }
         w.engine.save_list(t, "Mine", None).unwrap();
-        replace_them(&mut w);
+        replace_them(&mut w.catalog, &w.root);
         let mut replaced = vec![];
         let mut came = vec![];
         for k in &keys {
@@ -1822,7 +1821,7 @@ fn what_takes_the_place_of_mods_keeps_the_players_choices() {
         w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
         w.engine.set_enabled(t, k, false, false, &[]).unwrap();
     }
-    replace_them(&mut w);
+    replace_them(&mut w.catalog, &w.root);
     w.engine
         .update(t, &w.catalog, "inside", None, &noop)
         .unwrap();
@@ -1840,7 +1839,7 @@ fn what_takes_the_place_of_mods_keeps_the_players_choices() {
     for k in ["homes-2", "homes-3"] {
         w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
     }
-    replace_them(&mut w);
+    replace_them(&mut w.catalog, &w.root);
     for m in &mut w.catalog.mods {
         if m.key == "homes" {
             m.entry.versions[0].asset.sha256 = "0".repeat(64);
