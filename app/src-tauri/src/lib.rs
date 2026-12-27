@@ -1253,7 +1253,7 @@ async fn community_decide(app: AppState<'_>, id: u64, show: bool, ban: bool) -> 
 type FavoriteList = std::collections::BTreeMap<String, Favorite>;
 
 #[tauri::command]
-async fn favorites(app: AppState<'_>) -> Res<FavoriteList> {
+async fn favorite_list(app: AppState<'_>) -> Res<FavoriteList> {
     let app = app.inner().clone();
     blocking(move || Ok(app.favorites.list())).await
 }
@@ -1372,7 +1372,7 @@ pub fn run() {
             community_forget,
             community_review,
             community_decide,
-            favorites,
+            favorite_list,
             favorite_set,
             favorite_send,
             favorite_counts,
