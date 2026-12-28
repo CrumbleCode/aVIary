@@ -362,6 +362,10 @@ pub fn label_for(exe: &Path, build: &BuildDef) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
+    // Suspect keeps its native engine in a folder called just that, which says nothing by itself.
+    if folder.eq_ignore_ascii_case("native") {
+        return build.name.clone();
+    }
     let simple = |s: &str| s.to_lowercase().replace(['-', '_', ' '], "");
     if folder.is_empty()
         || simple(&folder).contains(&simple(&build.name))
@@ -693,6 +697,7 @@ mod tests {
         assert_eq!(roots.exe, PathBuf::from("D:/Suspect/native/native"));
         // Not the data folder's own `mods`: Suspect Classic loads that one too.
         assert_eq!(roots.mods, PathBuf::from("D:/Suspect/native/mods"));
+        assert_eq!(label_for(&install.exe, b), "Suspect Native");
     }
 
     #[test]
