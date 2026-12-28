@@ -874,6 +874,10 @@ impl Engine {
         v: &mut ModVersion,
         progress: Progress,
     ) -> Result<Item> {
+        // "Update all" fetches the next mod while this one is placed, without the session lock: a
+        // version that is still coming in is waited for, or both would write the same `.part`.
+        let busy = library::version_lock(key, version);
+        let _busy = busy.lock().unwrap_or_else(|p| p.into_inner());
         let guessed = v.install.is_empty() && v.installer.is_none();
         let alts = std::mem::take(&mut v.fallback_assets);
         if !guessed || alts.is_empty() {

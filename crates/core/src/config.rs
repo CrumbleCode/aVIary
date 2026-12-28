@@ -269,6 +269,6 @@ mod tests {
         let roots = install.roots(native);
         assert_eq!(roots.exe, PathBuf::from("D:/Games/GTAVI/native"));
         assert_eq!(roots.root, PathBuf::from("D:/Games/GTAVI"));
-        assert_eq!(roots.mods, PathBuf::from("D:/Games/GTAVI/mods"));
+        assert!(roots.mods.ends_with("darner/mods"), "{:?}", roots.mods);
     }
 }

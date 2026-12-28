@@ -519,7 +519,7 @@ mod tests {
         let i = s.install(None).unwrap();
         assert_eq!(i.id, id);
         assert_eq!(i.exe, root.join("larp.exe"));
-        assert_eq!(i.build_id, "larp-more-better");
+        assert_eq!(i.build_id, "larp-more-better-native");
         let builds = s.builds_offline();
         let roots = s.target(&builds, None).unwrap().roots();
         assert_eq!(roots.exe, root);

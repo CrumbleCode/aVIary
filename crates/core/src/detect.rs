@@ -83,6 +83,9 @@ pub fn scan(
             // `max_depth` counts folders; the exe inside the deepest folder is one level further.
             .max_depth(max_depth + 1)
             .follow_links(false)
+            // Files before folders: a build with thousands of cache files must not use up the
+            // time before its exe is looked at.
+            .sort_by_key(|e| e.file_type().is_dir())
             .into_iter();
         let mut it = walker.filter_entry(|e| {
             !(e.file_type().is_dir()
@@ -233,6 +236,21 @@ pub fn native_lmb_for(path: &Path) -> Option<PathBuf> {
     is_native_lmb(&native).then_some(native)
 }
 
+/// Whether `path` is the game program a runner made for its native mode (Tequila's
+/// `native\\tequila.exe`) while the runner itself, with the same name, sits one folder up. That one
+/// starts both modes, and mods and VISE go beside it, so the copy below is not a second game.
+fn is_native_copy(path: &Path, name_lower: &str, builds: &[BuildDef]) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    dir.file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("native"))
+        && dir.parent().is_some_and(|p| p.join(name_lower).is_file())
+        && !builds
+            .iter()
+            .any(|b| b.native.is_some() && exe_match(b, name_lower) != ExeMatch::None)
+}
+
 /// Recognises a file as a build exe.
 pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
@@ -258,7 +276,7 @@ pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
         return None;
     }
     // A native 0.9+ install at the root makes the old hosted `bin\larp.exe` beside it obsolete.
-    if native_lmb_for(path).is_some() {
+    if native_lmb_for(path).is_some() || is_native_copy(path, &name, builds) {
         return None;
     }
     let exe_dir = path.parent()?;
@@ -272,13 +290,13 @@ pub fn identify(path: &Path, builds: &[BuildDef]) -> Option<Detected> {
             None => plain = plain.or(Some(b)),
         }
     }
-    // Native LMB at the root (bare `larp.exe` next to the runtime/launcher) is larp-more-better,
-    // not the plain larpcity fallback the dir-based hints would pick.
+    // Native LMB at the root (bare `larp.exe` next to the runtime/launcher) is a build of its own: it
+    // loads mods from other folders than 0.8 and has its own trouble with them.
     let build = if is_native_lmb(path) {
         same_exe
             .iter()
             .copied()
-            .find(|b| b.id == "larp-more-better")
+            .find(|b| b.id == "larp-more-better-native")
             .or_else(|| hinted.or(plain))
     } else {
         hinted.or(plain)
@@ -639,6 +657,50 @@ mod tests {
     }
 
     #[test]
+    fn the_exe_is_seen_before_the_folders_beside_it() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("VodkaContinued");
+        touch(&r.join("cache/a/shader.bin"));
+        touch(&r.join("vodka-continued.exe"));
+        let stop = AtomicBool::new(false);
+        // Stops at the first folder below the build, as when the time is up there.
+        let found = scan(
+            std::slice::from_ref(&r),
+            &builds(),
+            3,
+            Duration::from_secs(10),
+            &stop,
+            &|p| stop.store(p != r, Ordering::Relaxed),
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].build_id, "vodka-continued");
+        // Its own native renderer is a part of it, not a second VODKA.
+        touch(&r.join("native/vodka-native.exe"));
+        assert_eq!(resolve_folder(&r, &builds()).len(), 1);
+    }
+
+    #[test]
+    fn tequila_with_its_native_mode_is_one_install() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("Tequila-0.8.1");
+        touch(&r.join("tequila.exe"));
+        touch(&r.join("tequila-launcher.exe"));
+        touch(&r.join("native/tequila.exe"));
+        touch(&r.join("native/tequila-native.exe"));
+        touch(&r.join("native/tequila_native.dll"));
+        let found = resolve_folder(&r, &builds());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].exe, r.join("tequila.exe"));
+        // Without the runner above it, the folder called native is just a folder.
+        fs::remove_file(r.join("tequila.exe")).unwrap();
+        assert!(identify(&r.join("native/tequila.exe"), &builds()).is_some());
+    }
+
+    fn b_darner(b: &[BuildDef]) -> &BuildDef {
+        b.iter().find(|x| x.id == "darner").unwrap()
+    }
+
+    #[test]
     fn darner_stays_darner_without_the_native_folder() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path().join("Game");
@@ -654,10 +716,8 @@ mod tests {
             native.exe_files,
             "files beside the generated program are allowed"
         );
-        assert_eq!(
-            native.mods_dirs.first().map(String::as_str),
-            Some("{root}/mods")
-        );
+        // Both modes read this folder: mods installed for Classic stay where they are.
+        assert_eq!(native.mods_dirs.first(), b_darner(&b).mods_dirs.first());
     }
 
     #[test]
@@ -770,7 +830,7 @@ mod tests {
             touch(&root.join(marker));
             assert!(is_native_lmb(&root.join("larp.exe")), "{marker}");
             let d = identify(&root.join("larp.exe"), &builds()).unwrap();
-            assert_eq!(d.build_id, "larp-more-better", "{marker}");
+            assert_eq!(d.build_id, "larp-more-better-native", "{marker}");
             assert_eq!(d.exe, root.join("larp.exe"), "{marker}");
             assert_eq!(resolve_folder(&root, &builds()).len(), 1, "{marker}");
         }
@@ -799,14 +859,16 @@ mod tests {
         assert!(is_native_lmb(&root.join("LARP.EXE")));
         assert!(is_native_lmb(&root.join(".").join("LARP.EXE")));
         touch(&root.join("BIN").join("LARP.EXE"));
-        assert_eq!(
-            native_lmb_for(&root.join("BIN").join("LARP.EXE")),
-            Some(root.join("LARP.EXE"))
-        );
-        assert_eq!(
-            native_lmb_for(&root.join("BIN").join(".").join("LARP.EXE")),
-            Some(root.join("LARP.EXE"))
-        );
+        // Windows answers for any spelling of the name, so compare as Windows does.
+        let native = |p: &Path| native_lmb_for(p).unwrap();
+        assert!(crate::config::same_exe(
+            &native(&root.join("BIN").join("LARP.EXE")),
+            &root.join("LARP.EXE")
+        ));
+        assert!(crate::config::same_exe(
+            &native(&root.join("BIN").join(".").join("LARP.EXE")),
+            &root.join("LARP.EXE")
+        ));
     }
 
     #[test]
@@ -831,7 +893,7 @@ mod tests {
         touch(&root.join("bin/larp.exe"));
         touch(&root.join("bin/larp-znver5.exe"));
         let d = identify(&root.join("larp.exe"), &builds()).unwrap();
-        assert_eq!(d.build_id, "larp-more-better");
+        assert_eq!(d.build_id, "larp-more-better-native");
         assert!(d.has_mods_dir);
         // The legacy hosted exe beside the native root is not offered as a second install.
         assert!(identify(&root.join("bin/larp.exe"), &builds()).is_none());
@@ -845,11 +907,12 @@ mod tests {
         use crate::config::{Install, Origin};
         use crate::paths::expand_build_template;
         let b = builds();
-        let lmb = b.iter().find(|x| x.id == "larp-more-better").unwrap();
+        let by_id = |id: &str| b.iter().find(|x| x.id == id).unwrap();
+        let (lmb, old) = (by_id("larp-more-better-native"), by_id("larp-more-better"));
 
         let native = Install {
             id: "i".into(),
-            build_id: "larp-more-better".into(),
+            build_id: "larp-more-better-native".into(),
             exe: PathBuf::from("/game/LarpMoreBetter/larp.exe"),
             label: "LarpMoreBetter".into(),
             origin: Origin::Manual,
@@ -867,10 +930,11 @@ mod tests {
 
         // Old hosted record under bin keeps its old meaning when no native root exists.
         let hosted = Install {
+            build_id: old.id.clone(),
             exe: PathBuf::from("/game/LarpMoreBetter/bin/larp.exe"),
             ..native
         };
-        let roots = hosted.roots(lmb);
+        let roots = hosted.roots(old);
         assert_eq!(roots.exe, PathBuf::from("/game/LarpMoreBetter/bin"));
         assert_eq!(roots.root, PathBuf::from("/game/LarpMoreBetter"));
     }

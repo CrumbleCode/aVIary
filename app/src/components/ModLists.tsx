@@ -340,7 +340,7 @@ function ImportDialog({
               >
                 {others.map((o, i) => (
                   <option key={o.id} value={i}>
-                    {o.label}
+                    {o.label.includes(o.build) ? o.label : `${o.label} · ${o.build}`}
                   </option>
                 ))}
               </select>

@@ -292,7 +292,9 @@ impl World {
             label: "MyBuild".into(),
             origin: Origin::Manual,
             // Builds whose mods folder lives in %LOCALAPPDATA% get a temp folder instead.
-            mods_dir: (build_id == "darner").then(|| root.join("lad-darner-mods")),
+            mods_dir: build_id
+                .starts_with("darner")
+                .then(|| root.join("lad-darner-mods")),
             version: None,
         };
         World {
@@ -656,7 +658,6 @@ fn a_framework_can_sit_beside_the_program_on_darner_native() {
     let roots = w.install.roots(&build);
     assert_eq!(roots.exe, w.root.join("Builds/MyBuild/native"));
     assert_eq!(roots.root, w.root.join("Builds/MyBuild"));
-    assert_eq!(roots.mods, w.root.join("Builds/MyBuild/mods"));
     // VISE is placed beside the generated game program: xinput1_4.dll, its core and its ini.
     w.engine
         .install(t, &w.catalog, "vise", None, &noop)
@@ -664,11 +665,73 @@ fn a_framework_can_sit_beside_the_program_on_darner_native() {
     assert!(roots.exe.join("xinput1_4.dll").is_file());
     assert!(roots.exe.join("vise_core.dll").is_file());
     assert!(roots.exe.join("vise.ini").is_file());
-    // Ordinary mods go into the mods folder next to the game folder.
+    // Ordinary mods go into the mods folder.
     w.engine
         .install(t, &w.catalog, "camera", None, &noop)
         .unwrap();
     assert!(roots.mods.join("camera.asi").is_file());
+}
+
+/// Passes on to the real downloads, slowly, and counts how many run at the same time.
+struct SlowHttp {
+    inner: Arc<dyn aviary_core::net::Http>,
+    busy: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+    downloads: std::sync::atomic::AtomicUsize,
+}
+
+impl aviary_core::net::Http for SlowHttp {
+    fn get(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        etag: Option<&str>,
+    ) -> aviary_core::error::Result<aviary_core::net::Fetched> {
+        self.inner.get(url, headers, etag)
+    }
+    fn download(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        dest: &Path,
+        max_bytes: u64,
+        progress: aviary_core::net::Progress,
+    ) -> aviary_core::error::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.downloads.fetch_add(1, SeqCst);
+        let now = self.busy.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let r = self.inner.download(url, headers, dest, max_bytes, progress);
+        self.busy.fetch_sub(1, SeqCst);
+        r
+    }
+}
+
+#[test]
+fn fetching_ahead_and_installing_the_same_mod_download_it_once() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let http = Arc::new(SlowHttp {
+        inner: w.engine.http.clone(),
+        busy: Default::default(),
+        most: Default::default(),
+        downloads: Default::default(),
+    });
+    let ahead = Engine::new(w.engine.dirs.clone(), http.clone(), w.engine.probe.clone());
+    let now = Engine::new(w.engine.dirs.clone(), http.clone(), w.engine.probe.clone());
+    std::thread::scope(|sc| {
+        let a = sc.spawn(|| ahead.prefetch(t, &w.catalog, "camera", None, &noop));
+        let b = sc.spawn(|| now.install(t, &w.catalog, "camera", None, &noop));
+        a.join().unwrap().unwrap();
+        b.join().unwrap().unwrap();
+    });
+    let read = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!((read(&http.most), read(&http.downloads)), (1, 1));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +64,18 @@ pub fn get(dirs: &DataDirs, key: &str, version: &str) -> Option<Item> {
     dir.join("files").is_dir().then_some(Item { dir, meta })
 }
 
+/// The lock that keeps two downloads of the same version apart: hold it around [`ensure`] when
+/// another thread may be fetching too.
+pub fn version_lock(key: &str, version: &str) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    LOCKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(format!("{}-{}", safe(key), safe(version)))
+        .or_default()
+        .clone()
+}
+
 /// Makes sure a version is in the library: download, check the SHA-256 and size *before* opening the zip,
 /// extract safely, mark read-only. An empty `asset.sha256` (a GitHub repo without digests) is accepted and
 /// the computed hash is recorded.
@@ -87,6 +100,10 @@ pub fn ensure(
     } else {
         MAX_ARCHIVE_BYTES
     };
+    // Without a hash nothing would notice that a kept part belongs to another file.
+    if asset.sha256.is_empty() {
+        let _ = fs::remove_file(&part);
+    }
     // A part left behind by a download that broke is continued by `Http::download`, not thrown
     // away. Only when it does not turn out to be this file — bytes from something else, junk —
     // is it deleted and fetched once more from the first byte.

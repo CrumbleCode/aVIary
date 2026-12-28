@@ -54,6 +54,33 @@
       "no_mods_env": "LARP_NO_MODS"
     },
     {
+      "id": "larp-more-better-native",
+      "name": "larp-more-better 0.9+",
+      "family": "larp",
+      "exe": [
+        "larp.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods",
+        "{localappdata}/larp/mods"
+      ],
+      "processes": [
+        "larp.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{exe}/larp-launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "larp-launcher.exe",
+          "larp_runtime.dll"
+        ],
+        "repo": "larp-more-better/larp-more-better"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
       "id": "vodka",
       "name": "VODKA",
       "family": "larp",
@@ -66,7 +93,8 @@
         "!*manager*.exe",
         "!*updat*.exe",
         "!*crash*.exe",
-        "!*tool*.exe"
+        "!*tool*.exe",
+        "!*-native.exe"
       ],
       "mods_dirs": [
         "{exe}/mods"
@@ -145,9 +173,9 @@
         "dir": "native"
       },
       "mods_dirs": [
+        "{localappdata}/darner/mods",
         "{root}/mods",
-        "{exe}/mods",
-        "{localappdata}/darner/mods"
+        "{exe}/mods"
       ],
       "processes": [
         "darner.exe"
