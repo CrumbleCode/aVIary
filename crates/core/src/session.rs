@@ -11,7 +11,45 @@ use crate::engine::{Engine, ProcessProbe, SystemProbe, Target};
 use crate::error::{Error, Result};
 use crate::model::BuildDef;
 use crate::net::{Http, Net};
-use crate::paths::{DataDirs, data_home};
+use crate::paths::{DataDirs, Roots, data_home};
+use crate::state::{InstallState, off_path};
+
+/// Moves the files aVIary placed for an install along when its program went to another folder, so the
+/// mods and the player's settings in them stay. Only files on record, and never over a file that is
+/// there already; what cannot be moved shows up as missing and is put back by a repair.
+fn carry_files(dirs: &DataDirs, install_id: &str, before: &Roots, after: &Roots) {
+    let Ok(state) = InstallState::load(dirs, install_id) else {
+        return;
+    };
+    let on_record = state
+        .mods
+        .values()
+        .flat_map(|m| m.files.iter().map(|f| &f.path).chain(&m.keep_on_update));
+    for path in on_record {
+        let (from, to) = (path.resolve(before), path.resolve(after));
+        for (from, to) in [(off_path(&from), off_path(&to)), (from, to)] {
+            if same_exe(&from, &to) || !from.is_file() || to.exists() {
+                continue;
+            }
+            let made = to
+                .parent()
+                .is_none_or(|p| std::fs::create_dir_all(p).is_ok());
+            if made {
+                let _ = std::fs::rename(&from, &to);
+            }
+        }
+    }
+    // Folders aVIary made there, deepest first; one that still holds something stays.
+    let mut left: Vec<PathBuf> = state
+        .created_dirs
+        .iter()
+        .map(|d| d.resolve(before))
+        .collect();
+    left.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in left {
+        let _ = std::fs::remove_dir(d);
+    }
+}
 
 pub struct Session {
     pub dirs: DataDirs,
@@ -95,6 +133,7 @@ impl Session {
                 })
             })
             .collect();
+        let taken: Vec<PathBuf> = self.config.installs.iter().map(|i| i.exe.clone()).collect();
         for (i, d) in self.config.installs.iter_mut().zip(&resolved) {
             let Some(d) = d else { continue };
             let Some(old) = builds.iter().find(|b| b.id == i.build_id) else {
@@ -106,11 +145,19 @@ impl Session {
             if i.label == detect::label_for(&i.exe, old) {
                 i.label = d.label.clone();
             }
+            // larp-more-better 0.9 over 0.8: the program went from `bin\\` to the folder above it, and so
+            // do the mods. Not when that folder is set up as an install already: it has its own.
+            let moved = detect::native_lmb_for(&i.exe).is_some_and(|n| same_exe(&n, &d.exe))
+                && !taken.iter().any(|e| same_exe(e, &d.exe));
+            let before = moved.then(|| i.roots(old));
             if i.exe != d.exe {
                 i.exe = d.exe.clone();
                 i.version = None;
             }
             i.build_id = d.build_id.clone();
+            if let Some((before, new)) = before.zip(builds.iter().find(|b| b.id == i.build_id)) {
+                carry_files(&self.dirs, &i.id, &before, &i.roots(new));
+            }
         }
 
         // Repointing can leave two records on one exe (e.g. a legacy id moved to the native root
@@ -244,6 +291,10 @@ impl Session {
         version: Option<String>,
     ) -> String {
         let id = Install::id_for(&d.exe);
+        // Updated in place while aVIary was open: the record in `bin` moves first, with its mods.
+        if detect::is_native_lmb(&d.exe) {
+            self.refine_builds();
+        }
         if d.build_id == "vodka-continued" {
             // The update may have happened while aVIary was open. Re-selecting the
             // folder must reuse the original id and its settings on every scan.
@@ -485,6 +536,72 @@ mod tests {
         let got = s2.config.installs.iter().find(|i| i.id == id).unwrap();
         assert_eq!(got.build_id, "darner-native");
         assert_eq!(got.exe, game.join("native/darner.exe"));
+    }
+
+    #[test]
+    fn mods_and_their_settings_move_along_when_lmb_goes_native() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpMoreBetter");
+        let put = |p: &str, text: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        put("larp-launcher.exe", "x");
+        put("bin/larp.exe", "x");
+        let home = t.path().join("home");
+        let open = || {
+            Session::open_at(
+                home.clone(),
+                Arc::new(Net::new().unwrap()),
+                Arc::new(SystemProbe),
+            )
+            .unwrap()
+        };
+        let mut s = open();
+        let builds = s.builds_offline();
+        let d = detect::identify(&root.join("bin/larp.exe"), &builds).unwrap();
+        let id = s.add_detected(&d, Origin::Manual, None, None);
+        s.save().unwrap();
+        let file = |p: &str| serde_json::json!({"path": p, "from": "x", "sha256": "", "size": 1});
+        let m = |key: &str, on: bool, files: &[&str], keep: &[&str]| {
+            serde_json::json!({"key": key, "id": key, "name": key, "source": "official",
+                "version": "1", "enabled": on, "installed_at": "",
+                "files": files.iter().map(|p| file(p)).collect::<Vec<_>>(), "keep_on_update": keep})
+        };
+        let state: InstallState = serde_json::from_value(serde_json::json!({
+            "schema": 1, "install_id": id,
+            "created_dirs": ["{exe}/plugins", "{exe}/scripts", "{exe}/scripts/.data"],
+            "mods": {
+                "a": m("a", true, &["{exe}/plugins/a.asi", "{exe}/plugins/a.ini", "{exe}/vise.ini"],
+                    &["{exe}/scripts/.data/a.json"]),
+                "b": m("b", false, &["{exe}/scripts/b.luau"], &[]),
+            }
+        }))
+        .unwrap();
+        state.save(&s.dirs).unwrap();
+        put("bin/plugins/a.asi", "mod");
+        put("bin/plugins/a.ini", "my settings");
+        put("bin/scripts/.data/a.json", "my progress");
+        put("bin/scripts/b.luau.off", "switched off");
+        put("bin/plugins/by-hand.asi", "not ours");
+        put("bin/vise.ini", "old");
+
+        put("larp.exe", "x");
+        put("larp_runtime.dll", "x");
+        put("vise.ini", "came with 0.9");
+        let s = open();
+        assert_eq!(s.install(None).unwrap().exe, root.join("larp.exe"));
+        let read = |p: &str| fs::read_to_string(root.join(p)).ok();
+        assert_eq!(read("plugins/a.asi").as_deref(), Some("mod"));
+        assert_eq!(read("plugins/a.ini").as_deref(), Some("my settings"));
+        assert_eq!(read("scripts/.data/a.json").as_deref(), Some("my progress"));
+        assert_eq!(read("scripts/b.luau.off").as_deref(), Some("switched off"));
+        assert_eq!(read("vise.ini").as_deref(), Some("came with 0.9"));
+        assert_eq!(read("bin/vise.ini").as_deref(), Some("old"));
+        // What aVIary did not place is left alone, with its folder; empty folders of ours go.
+        assert_eq!(read("bin/plugins/by-hand.asi").as_deref(), Some("not ours"));
+        assert!(!root.join("bin/scripts").exists());
     }
 
     #[test]
