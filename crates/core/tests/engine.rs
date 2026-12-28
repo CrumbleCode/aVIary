@@ -523,6 +523,38 @@ fn changed_files_are_never_deleted() {
     );
 }
 
+/// VC Network names PandaMart; PandaMart's own entry knew nothing of VC Network, so it went in beside it.
+#[test]
+fn a_conflict_named_by_either_mod_counts() {
+    for (named_by, other) in [("kerosene", "vise"), ("vise", "kerosene")] {
+        let mut w = World::new("larpcity");
+        for m in &mut w.catalog.mods {
+            // Without the shared file, only the named conflict is left.
+            m.entry.claims.files.clear();
+            for r in m.entry.versions.iter_mut().flat_map(|v| &mut v.install) {
+                if m.key == "vise" {
+                    r.to = "{mods}/vise-apart/".into();
+                }
+            }
+            if m.key == named_by {
+                m.entry.conflicts = vec![other.into()];
+            }
+        }
+        let build = w.build();
+        let t = Target {
+            install: &w.install,
+            build: &build,
+        };
+        w.engine
+            .install(t, &w.catalog, "kerosene", None, &noop)
+            .unwrap();
+        let plan = w.engine.plan_install(t, &w.catalog, "vise", None).unwrap();
+        assert_eq!(plan.conflicts.len(), 1, "named by {named_by}");
+        assert_eq!(plan.conflicts[0].other_key, "kerosene");
+        assert!(plan.conflicts[0].path.is_empty());
+    }
+}
+
 #[test]
 fn conflicts_are_blocked_and_resolvable() {
     let w = World::new("larpcity");
