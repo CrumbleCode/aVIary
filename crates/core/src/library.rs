@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +64,18 @@ pub fn get(dirs: &DataDirs, key: &str, version: &str) -> Option<Item> {
     dir.join("files").is_dir().then_some(Item { dir, meta })
 }
 
+/// The lock that keeps two downloads of the same version apart: hold it around [`ensure`] when
+/// another thread may be fetching too.
+pub fn version_lock(key: &str, version: &str) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    LOCKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(format!("{}-{}", safe(key), safe(version)))
+        .or_default()
+        .clone()
+}
+
 /// Makes sure a version is in the library: download, check the SHA-256 and size *before* opening the zip,
 /// extract safely, mark read-only. An empty `asset.sha256` (a GitHub repo without digests) is accepted and
 /// the computed hash is recorded.
@@ -82,32 +95,50 @@ pub fn ensure(
     let part = dirs
         .downloads()
         .join(format!("{}-{}.part", safe(key), safe(version)));
-    let _ = fs::remove_file(&part);
     let max = if asset.size > 0 {
         asset.size
     } else {
         MAX_ARCHIVE_BYTES
     };
-    download_with_fallback(http, &asset.url, &part, max, progress)?;
-
-    let actual_size = fs::metadata(&part)
-        .ctx(|| part.display().to_string())?
-        .len();
-    if asset.size > 0 && actual_size != asset.size {
+    // Without a hash nothing would notice that a kept part belongs to another file.
+    if asset.sha256.is_empty() {
         let _ = fs::remove_file(&part);
-        return Err(Error::SizeMismatch {
-            expected: asset.size,
-            actual: actual_size,
-        });
     }
-    let actual = sha256_file(&part)?;
-    if !asset.sha256.is_empty() && actual != asset.sha256 {
-        let _ = fs::remove_file(&part);
-        return Err(Error::HashMismatch {
-            expected: asset.sha256.clone(),
-            actual,
-        });
-    }
+    // A part left behind by a download that broke is continued by `Http::download`, not thrown
+    // away. Only when it does not turn out to be this file — bytes from something else, junk —
+    // is it deleted and fetched once more from the first byte.
+    let mut tried_fresh = false;
+    let actual = loop {
+        let resumed = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
+        download_with_fallback(http, &asset.url, &part, max, progress)?;
+        let actual_size = fs::metadata(&part)
+            .ctx(|| part.display().to_string())?
+            .len();
+        if asset.size > 0 && actual_size != asset.size {
+            let _ = fs::remove_file(&part);
+            if resumed && !tried_fresh {
+                tried_fresh = true;
+                continue;
+            }
+            return Err(Error::SizeMismatch {
+                expected: asset.size,
+                actual: actual_size,
+            });
+        }
+        let actual = sha256_file(&part)?;
+        if !asset.sha256.is_empty() && actual != asset.sha256 {
+            let _ = fs::remove_file(&part);
+            if resumed && !tried_fresh {
+                tried_fresh = true;
+                continue;
+            }
+            return Err(Error::HashMismatch {
+                expected: asset.sha256.clone(),
+                actual,
+            });
+        }
+        break actual;
+    };
 
     let dir = version_dir(dirs, key, version);
     remove_tree(&dir)?;
@@ -243,4 +274,166 @@ pub fn size(dirs: &DataDirs) -> u64 {
         .filter_map(|e| e.metadata().ok())
         .map(|m| m.len())
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::Fetched;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut cur = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut cur);
+            for (n, d) in files {
+                z.start_file(*n, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                z.write_all(d).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        cur.into_inner()
+    }
+
+    fn asset(url: &str, bytes: &[u8]) -> Asset {
+        Asset {
+            url: url.into(),
+            sha256: crate::crypto::sha256_bytes(bytes),
+            size: bytes.len() as u64,
+        }
+    }
+
+    /// Writes into `dest` the way the real download does: on from what is already there. The
+    /// first call stops half way; the next one brings the rest.
+    struct CutOff {
+        body: Vec<u8>,
+        calls: AtomicUsize,
+    }
+
+    impl Http for CutOff {
+        fn get(&self, _: &str, _: &[(&str, &str)], _: Option<&str>) -> Result<Fetched> {
+            unreachable!()
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            dest: &Path,
+            _: u64,
+            progress: Progress,
+        ) -> Result<()> {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| Error::Network(e.to_string()))?;
+            }
+            let have = fs::metadata(dest).map(|m| m.len() as usize).unwrap_or(0);
+            let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+            let stop = if first {
+                self.body.len() / 2
+            } else {
+                self.body.len()
+            };
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dest)
+                .map_err(|e| Error::Network(e.to_string()))?;
+            f.write_all(&self.body[have.min(stop)..stop])
+                .map_err(|e| Error::Network(e.to_string()))?;
+            progress(stop as u64, Some(self.body.len() as u64));
+            if stop < self.body.len() {
+                return Err(Error::Network("the connection dropped".into()));
+            }
+            Ok(())
+        }
+    }
+
+    /// Always adds the missing tail to whatever is in `dest`, even when the bytes there are junk.
+    struct ResumeBlind {
+        body: Vec<u8>,
+        calls: AtomicUsize,
+    }
+
+    impl Http for ResumeBlind {
+        fn get(&self, _: &str, _: &[(&str, &str)], _: Option<&str>) -> Result<Fetched> {
+            unreachable!()
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            dest: &Path,
+            _: u64,
+            progress: Progress,
+        ) -> Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| Error::Network(e.to_string()))?;
+            }
+            let have = fs::metadata(dest).map(|m| m.len() as usize).unwrap_or(0);
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dest)
+                .map_err(|e| Error::Network(e.to_string()))?;
+            let tail = &self.body[have.min(self.body.len())..];
+            f.write_all(tail)
+                .map_err(|e| Error::Network(e.to_string()))?;
+            progress(self.body.len() as u64, Some(self.body.len() as u64));
+            Ok(())
+        }
+    }
+
+    fn noop(_: u64, _: Option<u64>) {}
+
+    #[test]
+    fn a_download_that_breaks_keeps_its_part_and_carries_on_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let zip = zip_bytes(&[("a.asi", b"hello world")]);
+        let asset = asset("https://example.test/a.zip", &zip);
+        let http = CutOff {
+            body: zip.clone(),
+            calls: AtomicUsize::new(0),
+        };
+        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop) {
+            Ok(_) => panic!("a cut-off download must fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::Network(_)), "{err}");
+        let part = dirs.downloads().join("demo-1.0.part");
+        assert_eq!(
+            fs::metadata(&part).unwrap().len() as usize,
+            zip.len() / 2,
+            "the part of the first try was thrown away"
+        );
+
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        assert!(item.file("a.asi").is_file());
+        assert_eq!(http.calls.load(Ordering::SeqCst), 2);
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn a_part_that_is_not_the_file_is_fetched_again_from_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let zip = zip_bytes(&[("a.asi", b"hello world")]);
+        let asset = asset("https://example.test/a.zip", &zip);
+        let part = dirs.downloads().join("demo-1.0.part");
+        fs::create_dir_all(part.parent().unwrap()).unwrap();
+        fs::write(&part, [0u8; 10]).unwrap();
+        let http = ResumeBlind {
+            body: zip.clone(),
+            calls: AtomicUsize::new(0),
+        };
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        assert!(item.file("a.asi").is_file());
+        assert_eq!(
+            http.calls.load(Ordering::SeqCst),
+            2,
+            "one fresh try after the mismatch"
+        );
+    }
 }

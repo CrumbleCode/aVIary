@@ -64,6 +64,7 @@
     "sortPopular": "Popular",
     "sortNew": "New",
     "sortUpdated": "Recently updated",
+    "sortName": "Name (A\u2013Z)",
     "install": "Install",
     "installed": "Installed",
     "update": "Update",
@@ -207,6 +208,7 @@
     "title": "My mods",
     "empty": "No mods yet. Have a look in Discover.",
     "updateAll": "Update all",
+    "updating": "Updating {{name}} ({{n}} of {{total}})",
     "updateAvailable": "Update available",
     "menu": "More",
     "restorePrevious": "Restore previous version",
@@ -450,7 +452,13 @@
       "not_switchable": "Own installer"
     },
     "shareLinkText": "Or share it as a short link: clicking it opens the list in aVIary. The link installs the newest version of each mod; the line above remembers your versions.",
-    "copyLink": "Copy link"
+    "copyLink": "Copy link",
+    "fromInstall": "From another install",
+    "fromInstallHelp": "Take the mod list that is on in another build you set up in aVIary.",
+    "fromTitle": "Import from another install",
+    "fromWhich": "Take it from",
+    "fromThat": "From {{name}}. Untick what should stay behind; the rest is installed here and saved as a list.",
+    "fromEmpty": "No other install has mods that could be brought over."
   },
   "links": {
     "bad": "That link could not be read.",

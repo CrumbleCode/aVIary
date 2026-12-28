@@ -60,9 +60,14 @@ export function MyMods({
   // One mod that can't be updated doesn't stop the others; "Try again" only retries the ones that failed.
   const updateAll = () => {
     let left = updatable.map((m) => ({ key: m.key, name: m.name }))
-    flow.run(t('common.loading'), async () => {
+    flow.run(t('common.loading'), async (say) => {
       const failed: { key: string; name: string; error: UiError }[] = []
-      for (const m of left) {
+      const all = left
+      for (const [i, m] of all.entries()) {
+        say(t('mymods.updating', { name: m.name, n: i + 1, total: all.length }))
+        // The next one's files are fetched while this one is being placed.
+        const next = all[i + 1]
+        if (next) void api.prefetchMod(next.key).catch(() => {})
         try {
           await api.updateMod(m.key)
         } catch (e) {

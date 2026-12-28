@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { Copy, Download, ListPlus, Pencil, Share2, Trash2, Upload } from 'lucide-react'
-import { api, toUiError, type ImportPreview, type SharedSource } from '../api'
+import { ArrowRightLeft, Copy, Download, ListPlus, Pencil, Share2, Trash2, Upload } from 'lucide-react'
+import { api, toUiError, type ImportPreview, type InstallList, type SharedSource } from '../api'
 import { Dialog } from './Dialog'
 import { ErrorBox } from './ErrorBox'
-import { keys, useModLists, useRefresh } from '../hooks/data'
+import { keys, useBoot, useModLists, useRefresh } from '../hooks/data'
 import { listLink } from '../links'
 import { useFlow } from '../flow/context'
+import { counts, listKeys, missingSources, setTicked, ticked } from '../importPick'
 
 type Open =
   | { kind: 'none' }
@@ -15,6 +16,7 @@ type Open =
   | { kind: 'rename'; name: string }
   | { kind: 'share'; name: string; code: string; short: string }
   | { kind: 'import' }
+  | { kind: 'fromInstall'; lists: InstallList[] }
 
 const sourceLabel = (s: SharedSource) =>
   s === 'official' ? 'aVIary' : 'registry' in s ? s.registry.url : `github.com/${s.github.repo}`
@@ -30,11 +32,14 @@ export function ModLists({
   const { t } = useTranslation()
   const flow = useFlow()
   const lists = useModLists()
+  const boot = useBoot()
   const refresh = useRefresh()
   const qc = useQueryClient()
   const [open, setOpen] = useState<Open>({ kind: 'none' })
   const [name, setName] = useState('')
   if (!lists.data) return null
+  // Another install to take the active list from: there has to be one besides this one.
+  const others = (boot.data?.installs.length ?? 0) - 1
   const { active } = lists.data
   const names = lists.data.lists.map((l) => l.name)
   const close = () => setOpen({ kind: 'none' })
@@ -95,6 +100,22 @@ export function ModLists({
           <Upload size={15} />
           {t('lists.import')}
         </button>
+        {others > 0 && (
+          <button
+            type="button"
+            className="btn-secondary small"
+            title={t('lists.fromInstallHelp')}
+            onClick={() =>
+              void api
+                .otherInstallLists()
+                .then((l) => setOpen({ kind: 'fromInstall', lists: l }))
+                .catch((e) => flow.run('', () => Promise.reject(e)))
+            }
+          >
+            <ArrowRightLeft size={15} />
+            {t('lists.fromInstall')}
+          </button>
+        )}
         {!empty && names.length > 1 && (
           <button
             type="button"
@@ -183,10 +204,11 @@ export function ModLists({
         </Dialog>
       )}
 
-      {(open.kind === 'import' || !!importText) && (
+      {(open.kind === 'import' || open.kind === 'fromInstall' || !!importText) && (
         <ImportDialog
-          key={importText ?? 'manual'}
-          initial={importText ?? ''}
+          key={open.kind === 'fromInstall' ? 'from-install' : (importText ?? 'manual')}
+          initial={open.kind === 'fromInstall' ? '' : (importText ?? '')}
+          from={open.kind === 'fromInstall' ? open.lists : undefined}
           onClose={() => {
             onImportShown?.()
             close()
@@ -198,13 +220,36 @@ export function ModLists({
   )
 }
 
-function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onClose: () => void; onDone: () => void }) {
+function ImportDialog({
+  initial = '',
+  from,
+  onClose,
+  onDone,
+}: {
+  initial?: string
+  /** Another install to take the active list from; with it the pasted-text step is skipped. */
+  from?: InstallList[]
+  onClose: () => void
+  onDone: () => void
+}) {
   const { t } = useTranslation()
   const flow = useFlow()
   const [text, setText] = useState(initial)
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [error, setError] = useState<unknown>(null)
+  const [which, setWhich] = useState(0)
+  // Mods the player unticked; everything starts ticked.
+  const [unticked, setUnticked] = useState<ReadonlySet<number>>(new Set())
   const lists = useModLists()
+
+  const others = from && from.length > 0 ? from : null
+  const source = others ? others[Math.min(which, others.length - 1)] : null
+  const shown = source ? source.preview : preview
+  // The one line the list is read from; re-read when new sources are added.
+  const code = source ? source.code : text
+  const picked = shown ? ticked(shown.items, unticked) : []
+  const countsNow = counts(picked)
+  const needs = shown ? missingSources(picked, shown.missing_sources) : []
 
   const check = (value = text) => {
     setError(null)
@@ -216,20 +261,24 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
   }, [initial])
 
   const go = (p: ImportPreview) => {
+    // Ticked mods by their place in the list; the preview comes back in the same order.
+    const keep = p.items.map((_, i) => i).filter((i) => !unticked.has(i))
+    const needed = missingSources(ticked(p.items, unticked), p.missing_sources)
     onClose()
     flow.run(t('lists.importing', { name: p.list.name }), async () => {
       let cur = p
       // Lists and repos the player does not have yet (they agreed below).
-      for (const s of p.missing_sources) {
+      for (const s of needed) {
         if (s === 'official') continue
         if ('registry' in s) await api.addSource(s.registry.url, s.registry.public_key)
         else await api.addSource(`https://github.com/${s.github.repo}`)
       }
-      if (p.missing_sources.length) {
+      if (needed.length) {
         await api.catalog(true)
-        cur = await api.importPreview(text)
+        cur = await api.importPreview(code)
       }
-      for (const item of cur.items.filter((i) => i.status === 'install' && i.key)) {
+      const chosen = cur.items.filter((_, i) => keep.includes(i))
+      for (const item of chosen.filter((i) => i.status === 'install' && i.key)) {
         let plan
         try {
           plan = await api.planInstall(item.key!, item.version || undefined)
@@ -243,7 +292,7 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
           plan.conflicts.map((c) => c.other_key),
         )
       }
-      const keysOn = cur.items.filter((i) => i.key && (i.status === 'install' || i.status === 'installed')).map((i) => i.key!)
+      const keysOn = listKeys(chosen)
       const taken = new Set(lists.data?.lists.map((l) => l.name) ?? [])
       let name = cur.list.name
       for (let n = 2; taken.has(name); n++) name = `${cur.list.name} (${n})`
@@ -253,29 +302,22 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
     })
   }
 
-  const counts = (p: ImportPreview) => ({
-    install: p.items.filter((i) => i.status === 'install' || i.status === 'needs_source').length,
-    have: p.items.filter((i) => i.status === 'installed').length,
-  })
-
   return (
     <Dialog
       open
-      title={t('lists.importTitle')}
+      title={from ? t('lists.fromTitle') : t('lists.importTitle')}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn-ghost" onClick={onClose}>
             {t('common.cancel')}
           </button>
-          {preview ? (
-            <button type="button" className="btn-primary" onClick={() => go(preview)}>
+          {shown ? (
+            <button type="button" className="btn-primary" disabled={picked.length === 0} onClick={() => go(shown)}>
               <Download size={16} />
-              {counts(preview).install
-                ? t('lists.installAndSwitch', { count: counts(preview).install })
-                : t('lists.switchNow')}
+              {countsNow.install ? t('lists.installAndSwitch', { count: countsNow.install }) : t('lists.switchNow')}
             </button>
-          ) : (
+          ) : from ? null : (
             <button type="button" className="btn-primary" disabled={!text.trim()} onClick={() => check()}>
               {t('lists.check')}
             </button>
@@ -283,35 +325,62 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
         </>
       }
     >
-      {!preview ? (
-        <>
-          <p>{t('lists.importText')}</p>
-          <textarea className="search wide code" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="AVIARY-LIST:…" />
-          {error != null && <ErrorBox error={toUiError(error)} compact />}
-        </>
-      ) : (
+      {from &&
+        (others ? (
+          from.length > 1 ? (
+            <label className="row import-from">
+              <span className="eyebrow">{t('lists.fromWhich')}</span>
+              <select
+                className="select"
+                value={source ? others.indexOf(source) : 0}
+                onChange={(e) => {
+                  setWhich(Number(e.target.value))
+                  setUnticked(new Set())
+                }}
+              >
+                {others.map((o, i) => (
+                  <option key={o.id} value={i}>
+                    {o.label.includes(o.build) ? o.label : `${o.label} · ${o.build}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="muted small">{t('lists.fromThat', { name: source!.label })}</p>
+          )
+        ) : (
+          <p>{t('lists.fromEmpty')}</p>
+        ))}
+      {shown ? (
         <>
           <p>
-            <strong>{preview.list.name}</strong> · {t('lists.counts', counts(preview))}
+            <strong>{shown.list.name}</strong> · {t('lists.counts', countsNow)}
           </p>
           <ul className="import-list">
-            {preview.items.map((i) => (
+            {shown.items.map((i, idx) => (
               <li key={`${i.id}-${sourceLabel(i.source)}`}>
-                <span>
-                  {i.name || i.id} <span className="muted small">{i.version}</span>
-                </span>
+                <label className="import-pick">
+                  <input
+                    type="checkbox"
+                    checked={!unticked.has(idx)}
+                    onChange={(e) => setUnticked(setTicked(unticked, idx, e.target.checked))}
+                  />
+                  <span>
+                    {i.name || i.id} <span className="muted small">{i.version}</span>
+                  </span>
+                </label>
                 <span className={`badge ${i.status === 'not_found' ? 'broken' : i.status === 'installed' ? 'works' : 'untested'}`}>
                   {t(`lists.status.${i.status}`)}
                 </span>
               </li>
             ))}
           </ul>
-          {preview.missing_sources.some((s) => s !== 'official') && (
+          {needs.some((s) => s !== 'official') && (
             <div className="trust-state warn">
               <p>
                 {t('lists.newSources')}
                 <br />
-                {preview.missing_sources.map((s) => (
+                {needs.map((s) => (
                   <code key={sourceLabel(s)} className="block">
                     {sourceLabel(s)}
                   </code>
@@ -320,7 +389,13 @@ function ImportDialog({ initial = '', onClose, onDone }: { initial?: string; onC
             </div>
           )}
         </>
-      )}
+      ) : !from ? (
+        <>
+          <p>{t('lists.importText')}</p>
+          <textarea className="search wide code" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="AVIARY-LIST:…" />
+          {error != null && <ErrorBox error={toUiError(error)} compact />}
+        </>
+      ) : null}
     </Dialog>
   )
 }

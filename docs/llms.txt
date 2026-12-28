@@ -1,6 +1,6 @@
 # aVIary
 
-> aVIary is a free, open-source (MIT) mod manager for GTA 6 (GTA VI) on PC, for Windows 10 and 11. It installs mods from a reviewed, signed list, turns them on and off, and removes them cleanly. It works with the LarpCity, VODKA, Darner, VIctory and Clancy builds. It is a community project and is not affiliated with Rockstar Games or Take-Two Interactive. It contains no game files.
+> aVIary is a free, open-source (MIT) mod manager for GTA 6 (GTA VI) on PC, for Windows 10 and 11. It installs mods from a reviewed, signed list, turns them on and off, and removes them cleanly. It works with the LarpCity, VODKA, Darner (Classic and Native), VIctory and Clancy builds. It is a community project and is not affiliated with Rockstar Games or Take-Two Interactive. It contains no game files.
 
 - Website: https://aviary.at/
 - All mods, one page each: https://aviary.at/mods/
@@ -15,7 +15,7 @@
 - Installs the framework a mod needs (such as ViceHook or VISE) after asking.
 - Turns mods off by renaming their files to .off, and back on without downloading again.
 - "Play without mods" turns all mods off at once, and back on with one click.
-- Mod lists: save which mods are on and switch between lists. Lists can be shared as a code or an aviary:// link.
+- Mod lists: save which mods are on and switch between lists. Lists can be shared as a code or an aviary:// link, imported with a tick per mod, or taken over from another install set up in aVIary ("From another install").
 - Older versions of a mod can be installed; a deliberately kept version is not offered for update.
 - Update one mod or all of them. The app updates itself (signed updates).
 - Shows manually placed mod files and lets you turn them on and off.
@@ -29,7 +29,7 @@
 - Mods are added by pull request and reviewed by a maintainer.
 - The list is signed; each download is checked against its SHA-256 before it is unpacked.
 - .bat, .cmd and .ps1 files from mods are never run.
-- aVIary does not download game files or builds, and does not write into the game folder, only into the build's mods folders. A few mods ship their own installer; it only starts when the user clicks it.
+- aVIary does not download game files or builds, and does not write into the game data folder, only into the build's mods folders and, for a native build, the folder it generated its game program into (Darner Native: `native\`). A few mods ship their own installer; it only starts when the user clicks it.
 
 ## For mod authors
 

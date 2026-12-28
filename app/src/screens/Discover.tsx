@@ -11,8 +11,9 @@ import { FavoriteButton } from '../components/Favorite'
 import { useListedCounts } from '../hooks/favorites'
 import { useFlow } from '../flow/context'
 
+import { bySort, type Sort } from '../sort'
+
 const CATEGORIES = ['all', 'gameplay', 'characters', 'vehicles', 'music', 'camera', 'coop', 'menus', 'tools'] as const
-type Sort = 'popular' | 'new' | 'updated'
 
 
 export function Discover({ query, onOpen }: { query: string; onOpen: (key: string) => void }) {
@@ -49,8 +50,12 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
     }
     const sorted = list.sort((a, b) => {
       if (rank(a) !== rank(b)) return rank(a) - rank(b)
-      if (sort === 'new') return created(b).localeCompare(created(a))
-      if (sort === 'updated') return released(b).localeCompare(released(a))
+      const by = bySort(
+        { name: a.entry.name, created: created(a), updated: released(a) },
+        { name: b.entry.name, created: created(b), updated: released(b) },
+        sort,
+      )
+      if (by !== null) return by
       const trust = (m: CatalogMod) => (m.trust === 'checked' ? 0 : m.trust === 'signed' ? 1 : 2)
       return (
         popularity(b.entry, favorites?.[b.key]).score - popularity(a.entry, favorites?.[a.key]).score || trust(a) - trust(b) || a.entry.name.localeCompare(b.entry.name)
@@ -142,6 +147,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
           <option value="popular">{t('discover.sortPopular')}</option>
           <option value="new">{t('discover.sortNew')}</option>
           <option value="updated">{t('discover.sortUpdated')}</option>
+          <option value="name">{t('discover.sortName')}</option>
         </select>
       </div>
       <div className="toolbar">

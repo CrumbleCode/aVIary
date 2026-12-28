@@ -12,7 +12,7 @@ use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
 use aviary_core::community::{Community, FavoriteCount, FavoriteCounts, Me};
 use aviary_core::config::{ImportChoice, Origin, SourceConfig, SourceKind};
 use aviary_core::detect::{self, Detected};
-use aviary_core::engine::{InstallPlan, PlannedMod, Report};
+use aviary_core::engine::{Engine, InstallPlan, PlannedMod, Report, Target};
 use aviary_core::favorites::{Favorite, Favorites};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
@@ -362,16 +362,11 @@ async fn installed(app: AppState<'_>) -> Res<Option<Installed>> {
         }
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
-        let repair = s.engine.repair(t)?;
-        let foreign = if repair.roots_missing {
-            vec![]
-        } else {
-            s.engine.foreign(t)?
-        };
+        let health = s.engine.health(t)?;
         Ok(Some(Installed {
-            state: s.engine.state(t)?,
-            foreign,
-            repair,
+            state: health.state,
+            foreign: health.foreign,
+            repair: health.repair,
             build_id: t.build.id.clone(),
             build_name: t.build.name.clone(),
             mods_dir: t.roots().mods,
@@ -475,6 +470,37 @@ async fn update_mod(
         let progress = progress_emitter(handle);
         Ok(s.engine
             .update(t, &cat, &key, version.as_deref(), &progress)?)
+    })
+    .await
+}
+
+/// Fetches the files an update of `key` would need into the library, without touching the build:
+/// "Update all" calls this for the next mod while the current one is being placed. The session
+/// lock is only taken to copy what the engine needs, not held while downloading.
+#[tauri::command]
+async fn prefetch_mod(app: AppState<'_>, key: String) -> Res<()> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, false);
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app.session);
+            let builds = cat.builds.clone();
+            let t = s.target(&builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let engine = Engine::new(dirs, http, probe);
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
+        let progress = |_: u64, _: Option<u64>| {};
+        Ok(engine.prefetch(t, &cat, &key, None, &progress)?)
     })
     .await
 }
@@ -621,6 +647,58 @@ async fn import_preview(app: AppState<'_>, text: String) -> Res<ImportPreview> {
                 &state,
             ))
         })
+    })
+    .await
+}
+
+/// Another install's active list, ready to import here: what "Import from another install" offers.
+#[derive(serde::Serialize)]
+struct OtherInstallList {
+    id: String,
+    label: String,
+    /// Build name of that install (e.g. LarpCity).
+    build: String,
+    /// The same list as a share line, so a later import re-reads it once new sources are added.
+    code: String,
+    preview: ImportPreview,
+}
+
+/// The other installs aVIary manages, each with the mods of its active list as importing them into
+/// the current install would go. Installs whose list has no mods to bring along are left out.
+#[tauri::command]
+async fn other_install_lists(app: AppState<'_>) -> Res<Vec<OtherInstallList>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, true);
+        let s = lock(&app.session);
+        let builds = s.builds_offline();
+        let here = s.target(&builds, None)?;
+        let here_state = s.engine.state(here)?;
+        let mut out = vec![];
+        for i in &s.config.installs {
+            if i.id == here.install.id {
+                continue;
+            }
+            let Ok(t) = s.target(&builds, Some(&i.id)) else {
+                continue;
+            };
+            let state = s.engine.state(t)?;
+            let build = t.build.family.clone().unwrap_or_else(|| t.build.id.clone());
+            let shared = aviary_core::lists::active_shared(&state, &cat, &s.config.sources, &build);
+            if shared.mods.is_empty() {
+                continue;
+            }
+            let code = aviary_core::lists::encode(&shared);
+            let preview = aviary_core::lists::preview(shared, &cat, &s.config.sources, &here_state);
+            out.push(OtherInstallList {
+                id: i.id.clone(),
+                label: i.label.clone(),
+                build: t.build.name.clone(),
+                code,
+                preview,
+            });
+        }
+        Ok(out)
     })
     .await
 }
@@ -1354,6 +1432,7 @@ pub fn run() {
             apply,
             set_enabled,
             update_mod,
+            prefetch_mod,
             refresh_installed,
             previous_version,
             uninstall,
@@ -1384,6 +1463,7 @@ pub fn run() {
             switch_list,
             export_list,
             import_preview,
+            other_install_lists,
             run_installer,
             extra_plan,
             install_extra,

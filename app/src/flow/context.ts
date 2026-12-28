@@ -7,7 +7,8 @@ export interface FlowApi {
   update: (key: string, name: string, version?: string) => void
   restorePrevious: (key: string, name: string) => void
   remove: (key: string, name: string) => void
-  run: (label: string, action: () => Promise<unknown>, done?: string) => void
+  /** `say` replaces the waiting text while the action runs ("Updating X (2 of 5)"). */
+  run: (label: string, action: (say: (label: string) => void) => Promise<unknown>, done?: string) => void
   /** The game's own copy of a helper (Bogdy's ViceHook.dll) is off for a mod's copy: say why, offer to switch that mod off. */
   ownOffFor: (file: string, hostKey: string, hostName: string) => void
 }

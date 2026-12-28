@@ -67,12 +67,15 @@ impl Install {
     }
 }
 
-/// The exe folder, or its parent when the exe lives in `bin`.
+/// The exe folder, or its parent when the exe lives in a runtime folder (`bin`, `native`, `amd`):
+/// a folder a runner keeps its program in, below the folder the player sees as the build.
 pub fn build_root(exe_dir: &Path) -> PathBuf {
-    let is_bin = exe_dir
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("bin"));
-    match (is_bin, exe_dir.parent()) {
+    let runtime = exe_dir.file_name().is_some_and(|n| {
+        ["bin", "native", "amd"]
+            .iter()
+            .any(|d| n.eq_ignore_ascii_case(d))
+    });
+    match (runtime, exe_dir.parent()) {
         (true, Some(p)) => p.to_path_buf(),
         _ => exe_dir.to_path_buf(),
     }
@@ -188,19 +191,40 @@ impl AppConfig {
         self.installs.iter().find(|i| &i.id == id)
     }
 
-    /// Adds an install, or updates the one with the same exe. Makes it active when none is.
-    pub fn upsert_install(&mut self, install: Install) -> String {
-        let id = install.id.clone();
-        if let Some(existing) = self.installs.iter_mut().find(|i| i.id == id) {
+    /// Adds an install, or updates the one with the same id or exe (case-insensitive), keeping the
+    /// existing id so profiles, state and the active choice stay attached to it.
+    pub fn upsert_install(&mut self, mut install: Install) -> String {
+        if let Some(existing) = self
+            .installs
+            .iter_mut()
+            .find(|i| i.id == install.id || same_exe(&i.exe, &install.exe))
+        {
+            let id = existing.id.clone();
+            install.id = id.clone();
             *existing = install;
-        } else {
-            self.installs.push(install);
+            if self.active.is_none() {
+                self.active = Some(id.clone());
+            }
+            return id;
         }
+        let id = install.id.clone();
+        self.installs.push(install);
         if self.active.is_none() {
             self.active = Some(id.clone());
         }
         id
     }
+}
+
+/// Whether two exe paths name the same program, as Windows paths are case-insensitive.
+pub fn same_exe(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        normalize(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase()
+    };
+    key(a) == key(b)
 }
 
 /// Writes JSON through a temporary file and a rename, so a crash never leaves half a file.
@@ -218,4 +242,33 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         f.sync_all().ctx(|| format!("writing {}", tmp.display()))?;
     }
     std::fs::rename(&tmp, path).ctx(|| format!("saving {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::default_builds;
+
+    #[test]
+    fn a_native_build_keeps_the_game_folder_as_its_root() {
+        let builds = default_builds();
+        let native = builds.iter().find(|b| b.id == "darner-native").unwrap();
+        assert_eq!(
+            native.native.as_ref().map(|n| n.dir.as_str()),
+            Some("native")
+        );
+        let install = Install {
+            id: "x".into(),
+            build_id: "darner-native".into(),
+            exe: PathBuf::from("D:/Games/GTAVI/native/darner.exe"),
+            label: "GTAVI".into(),
+            origin: Origin::Manual,
+            mods_dir: None,
+            version: None,
+        };
+        let roots = install.roots(native);
+        assert_eq!(roots.exe, PathBuf::from("D:/Games/GTAVI/native"));
+        assert_eq!(roots.root, PathBuf::from("D:/Games/GTAVI"));
+        assert!(roots.mods.ends_with("darner/mods"), "{:?}", roots.mods);
+    }
 }

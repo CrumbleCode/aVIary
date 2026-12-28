@@ -39,6 +39,12 @@ pub struct BuildDef {
     /// Hints that tell forks sharing one exe name apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detect: Option<DetectHints>,
+    /// A native build: the runner generates the game as a program of its own inside a folder of
+    /// the build (`Game\native\darner.exe` beside `darner_native.dll`) and runs that. The folder
+    /// is what aVIary treats as `{exe}` — files beside the game program go there — while the
+    /// game folder stays `{root}` and the mods folders stay what `mods_dirs` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeDef>,
     /// `false` when the exe sits inside the game folder (Darner, VIctory): mods that need files beside
     /// the exe cannot be installed there, because aVIary never writes into the game folder.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
@@ -57,6 +63,13 @@ pub struct PlayDef {
     /// `file`: open the file at `path` (a launcher or a script next to the build).
     pub kind: String,
     pub path: String,
+}
+
+/// The folder a native build generates its game program into.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NativeDef {
+    /// Folder below the game folder, e.g. `native`.
+    pub dir: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

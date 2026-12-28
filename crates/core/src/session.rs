@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::catalog::{self, Catalog, default_builds};
-use crate::config::{AppConfig, Install, Origin};
+use crate::config::{AppConfig, Install, Origin, same_exe};
 use crate::detect::{self, Detected};
 use crate::engine::{Engine, ProcessProbe, SystemProbe, Target};
 use crate::error::{Error, Result};
@@ -54,36 +54,113 @@ impl Session {
             .filter(|i| i.build_id == "vodka-continued")
             .map(|i| Install::id_for(&i.exe))
             .collect();
-        for i in &mut self.config.installs {
-            let Some(d) = detect::identify(&i.exe, &builds).or_else(|| {
-                if i.build_id != "vodka"
-                    || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
-                    || i.exe.try_exists().ok()?
-                {
-                    return None;
-                }
-                let next = i.exe.with_file_name("vodka-continued.exe");
-                if claimed.contains(&Install::id_for(&next)) {
-                    return None;
-                }
-                detect::identify(&next, &builds).filter(|d| d.build_id == "vodka-continued")
-            }) else {
-                continue;
-            };
+        let resolved: Vec<Option<Detected>> = self
+            .config
+            .installs
+            .iter()
+            .map(|i| {
+                detect::identify(&i.exe, &builds).or_else(|| {
+                    // Legacy hosted `bin\larp.exe` beside a native 0.9+ root: move to the root exe.
+                    if let Some(native) = detect::native_lmb_for(&i.exe) {
+                        return detect::identify(&native, &builds);
+                    }
+                    // A runner that went native in place: the exe its install points at is only the
+                    // launcher now, and the generated program sits in the native folder below it.
+                    if let Some(d) =
+                        i.exe
+                            .parent()
+                            .zip(i.exe.file_name())
+                            .and_then(|(dir, name)| {
+                                builds
+                                    .iter()
+                                    .filter_map(|b| {
+                                        b.native.as_ref().map(|n| dir.join(&n.dir).join(name))
+                                    })
+                                    .find_map(|exe| detect::identify(&exe, &builds))
+                            })
+                    {
+                        return Some(d);
+                    }
+                    if i.build_id != "vodka"
+                        || !i.exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
+                        || i.exe.try_exists().ok()?
+                    {
+                        return None;
+                    }
+                    let next = i.exe.with_file_name("vodka-continued.exe");
+                    if claimed.contains(&Install::id_for(&next)) {
+                        return None;
+                    }
+                    detect::identify(&next, &builds).filter(|d| d.build_id == "vodka-continued")
+                })
+            })
+            .collect();
+        for (i, d) in self.config.installs.iter_mut().zip(&resolved) {
+            let Some(d) = d else { continue };
             let Some(old) = builds.iter().find(|b| b.id == i.build_id) else {
                 continue;
             };
-            if d.build_id == old.id {
+            if d.build_id == old.id && d.exe == i.exe {
                 continue;
             }
             if i.label == detect::label_for(&i.exe, old) {
-                i.label = d.label;
+                i.label = d.label.clone();
             }
             if i.exe != d.exe {
-                i.exe = d.exe;
+                i.exe = d.exe.clone();
                 i.version = None;
             }
-            i.build_id = d.build_id;
+            i.build_id = d.build_id.clone();
+        }
+
+        // Repointing can leave two records on one exe (e.g. a legacy id moved to the native root
+        // beside an existing native record). Keep one; prefer the record whose id matches its exe.
+        let mut drop_idx = vec![false; self.config.installs.len()];
+        let mut remap: Vec<(String, String)> = Vec::new();
+        for a in 0..self.config.installs.len() {
+            if drop_idx[a] {
+                continue;
+            }
+            for b in (a + 1)..self.config.installs.len() {
+                if drop_idx[b]
+                    || !same_exe(&self.config.installs[a].exe, &self.config.installs[b].exe)
+                {
+                    continue;
+                }
+                let canon_a =
+                    self.config.installs[a].id == Install::id_for(&self.config.installs[a].exe);
+                let canon_b =
+                    self.config.installs[b].id == Install::id_for(&self.config.installs[b].exe);
+                let (keep, drop_) = if !canon_a && canon_b { (b, a) } else { (a, b) };
+                drop_idx[drop_] = true;
+                remap.push((
+                    self.config.installs[drop_].id.clone(),
+                    self.config.installs[keep].id.clone(),
+                ));
+                if drop_ == a {
+                    break;
+                }
+            }
+        }
+        if drop_idx.iter().any(|d| *d) {
+            self.config.installs = std::mem::take(&mut self.config.installs)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(idx, i)| (!drop_idx[idx]).then_some(i))
+                .collect();
+            if let Some(mut active) = self.config.active.clone() {
+                for _ in 0..=remap.len() {
+                    match remap.iter().find(|(from, _)| from == &active) {
+                        Some((_, to)) => active = to.clone(),
+                        None => break,
+                    }
+                }
+                if self.config.installs.iter().any(|i| i.id == active) {
+                    self.config.active = Some(active);
+                } else {
+                    self.config.active = self.config.installs.first().map(|i| i.id.clone());
+                }
+            }
         }
     }
 
@@ -195,6 +272,16 @@ impl Session {
                 return i.id.clone();
             }
         }
+        let id = self
+            .config
+            .installs
+            .iter()
+            .find(|i| {
+                same_exe(&i.exe, &d.exe)
+                    || detect::native_lmb_for(&i.exe).is_some_and(|n| same_exe(&n, &d.exe))
+            })
+            .map(|i| i.id.clone())
+            .unwrap_or(id);
         let install = Install {
             id,
             build_id: d.build_id.clone(),
@@ -365,6 +452,135 @@ mod tests {
         s.save().unwrap();
         fs::remove_file(t.path().join("vodka.exe")).unwrap();
         assert_eq!(open().config.installs, s.config.installs);
+    }
+
+    #[test]
+    fn a_darner_install_follows_darner_into_its_native_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let game = t.path().join("Game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("darner.exe"), b"x").unwrap();
+        let open = || {
+            Session::open_at(
+                t.path().join("home"),
+                Arc::new(Net::new().unwrap()),
+                Arc::new(SystemProbe),
+            )
+            .unwrap()
+        };
+        let mut s = open();
+        let builds = s.builds_offline();
+        let d = detect::identify(&game.join("darner.exe"), &builds).unwrap();
+        assert_eq!(d.build_id, "darner");
+        let id = s.add_detected(&d, Origin::Manual, None, None);
+        s.save().unwrap();
+
+        // Darner updates in place to Native: darner.exe stays as its launcher, the generated
+        // game program appears in native\ beside darner_native.dll.
+        fs::create_dir_all(game.join("native")).unwrap();
+        fs::write(game.join("native/darner.exe"), b"x").unwrap();
+        fs::write(game.join("native/darner_native.dll"), b"x").unwrap();
+
+        let s2 = open();
+        let got = s2.config.installs.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(got.build_id, "darner-native");
+        assert_eq!(got.exe, game.join("native/darner.exe"));
+    }
+
+    #[test]
+    fn legacy_bin_lmb_record_moves_to_the_native_root_keeping_its_id() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpMoreBetter");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin/larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp-launcher.exe"), b"x").unwrap();
+        fs::write(root.join("release-manifest.json"), b"{}").unwrap();
+        let old_exe = root.join("bin/larp.exe");
+        let id = Install::id_for(&old_exe);
+        let home = t.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let cfg = AppConfig {
+            installs: vec![Install {
+                id: id.clone(),
+                build_id: "larp-more-better".into(),
+                exe: old_exe,
+                label: "LarpMoreBetter".into(),
+                origin: Origin::Manual,
+                mods_dir: None,
+                version: None,
+            }],
+            active: Some(id.clone()),
+            ..AppConfig::default()
+        };
+        cfg.save(&home.join("config.json")).unwrap();
+        let mut s =
+            Session::open_at(home, Arc::new(Net::new().unwrap()), Arc::new(SystemProbe)).unwrap();
+        let i = s.install(None).unwrap();
+        assert_eq!(i.id, id);
+        assert_eq!(i.exe, root.join("larp.exe"));
+        assert_eq!(i.build_id, "larp-more-better-native");
+        let builds = s.builds_offline();
+        let roots = s.target(&builds, None).unwrap().roots();
+        assert_eq!(roots.exe, root);
+        assert_eq!(roots.root, root);
+        // Re-scanning or reselecting the folder must reuse the repointed record, not duplicate it.
+        let d = detect::identify(&root.join("larp.exe"), &builds).unwrap();
+        assert_eq!(s.add_detected(&d, Origin::Manual, None, None), id);
+        assert_eq!(s.config.installs.len(), 1);
+        assert_eq!(s.install(None).unwrap().id, id);
+    }
+
+    #[test]
+    fn open_merges_legacy_and_native_records_and_remaps_active() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("LarpMoreBetter");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin/larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp.exe"), b"x").unwrap();
+        fs::write(root.join("larp-launcher.exe"), b"x").unwrap();
+        fs::write(root.join("larp_runtime.dll"), b"x").unwrap();
+        let legacy_exe = root.join("bin/larp.exe");
+        let legacy_id = Install::id_for(&legacy_exe);
+        let native_id = Install::id_for(&root.join("larp.exe"));
+        let home = t.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let cfg = AppConfig {
+            installs: vec![
+                Install {
+                    id: legacy_id.clone(),
+                    build_id: "larp-more-better".into(),
+                    exe: legacy_exe,
+                    label: "LarpMoreBetter".into(),
+                    origin: Origin::Manual,
+                    mods_dir: None,
+                    version: None,
+                },
+                Install {
+                    id: native_id.clone(),
+                    build_id: "larp-more-better".into(),
+                    exe: root.join("larp.exe"),
+                    label: "LarpMoreBetter".into(),
+                    origin: Origin::Manual,
+                    mods_dir: None,
+                    version: None,
+                },
+            ],
+            active: Some(legacy_id),
+            ..AppConfig::default()
+        };
+        cfg.save(&home.join("config.json")).unwrap();
+        let mut s =
+            Session::open_at(home, Arc::new(Net::new().unwrap()), Arc::new(SystemProbe)).unwrap();
+        assert_eq!(s.config.installs.len(), 1);
+        let i = s.install(None).unwrap();
+        assert_eq!(i.id, native_id);
+        assert_eq!(i.exe, root.join("larp.exe"));
+        assert_eq!(s.config.active.as_deref(), Some(native_id.as_str()));
+        let builds = s.builds_offline();
+        let d = detect::identify(&root.join("larp.exe"), &builds).unwrap();
+        assert_eq!(s.add_detected(&d, Origin::Scan, None, None), native_id);
+        assert_eq!(s.config.installs.len(), 1);
     }
 
     #[test]

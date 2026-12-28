@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use aviary_core::catalog::{Catalog, CatalogMod, Trust, default_builds};
 use aviary_core::config::{Install, Origin};
 use aviary_core::crypto::sha256_file;
-use aviary_core::engine::{Action, Engine, PlanWarning, ProcessProbe, Target};
+use aviary_core::engine::{Action, Engine, PlanWarning, ProblemKind, ProcessProbe, Target};
 use aviary_core::model::*;
 use aviary_core::net::{Net, file_url};
 use aviary_core::paths::DataDirs;
@@ -165,11 +165,17 @@ impl World {
             "larpcity" => "bin/larp.exe",
             "vodka" => "vodka.exe",
             "clancy" => "bin/clancy.exe",
+            "darner-native" => "native/darner.exe",
             _ => "darner.exe",
         };
         let exe = build_dir.join(exe_name);
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(&exe, b"fake exe").unwrap();
+        if build_id == "darner-native" {
+            // The launcher at the root and the generated program's library beside it.
+            fs::write(build_dir.join("darner.exe"), b"darner launcher").unwrap();
+            fs::write(build_dir.join("native/darner_native.dll"), b"darner native").unwrap();
+        }
         fs::write(
             exe.parent().unwrap().join("vcruntime140.dll"),
             b"build file",
@@ -286,7 +292,9 @@ impl World {
             label: "MyBuild".into(),
             origin: Origin::Manual,
             // Builds whose mods folder lives in %LOCALAPPDATA% get a temp folder instead.
-            mods_dir: (build_id == "darner").then(|| root.join("lad-darner-mods")),
+            mods_dir: build_id
+                .starts_with("darner")
+                .then(|| root.join("lad-darner-mods")),
             version: None,
         };
         World {
@@ -640,6 +648,93 @@ fn game_running_blocks_changes() {
 }
 
 #[test]
+fn a_framework_can_sit_beside_the_program_on_darner_native() {
+    let w = World::new("darner-native");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let roots = w.install.roots(&build);
+    assert_eq!(roots.exe, w.root.join("Builds/MyBuild/native"));
+    assert_eq!(roots.root, w.root.join("Builds/MyBuild"));
+    // VISE is placed beside the generated game program: xinput1_4.dll, its core and its ini.
+    w.engine
+        .install(t, &w.catalog, "vise", None, &noop)
+        .unwrap();
+    assert!(roots.exe.join("xinput1_4.dll").is_file());
+    assert!(roots.exe.join("vise_core.dll").is_file());
+    assert!(roots.exe.join("vise.ini").is_file());
+    // Ordinary mods go into the mods folder.
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    assert!(roots.mods.join("camera.asi").is_file());
+}
+
+/// Passes on to the real downloads, slowly, and counts how many run at the same time.
+struct SlowHttp {
+    inner: Arc<dyn aviary_core::net::Http>,
+    busy: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+    downloads: std::sync::atomic::AtomicUsize,
+}
+
+impl aviary_core::net::Http for SlowHttp {
+    fn get(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        etag: Option<&str>,
+    ) -> aviary_core::error::Result<aviary_core::net::Fetched> {
+        self.inner.get(url, headers, etag)
+    }
+    fn download(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        dest: &Path,
+        max_bytes: u64,
+        progress: aviary_core::net::Progress,
+    ) -> aviary_core::error::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.downloads.fetch_add(1, SeqCst);
+        let now = self.busy.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let r = self.inner.download(url, headers, dest, max_bytes, progress);
+        self.busy.fetch_sub(1, SeqCst);
+        r
+    }
+}
+
+#[test]
+fn fetching_ahead_and_installing_the_same_mod_download_it_once() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let http = Arc::new(SlowHttp {
+        inner: w.engine.http.clone(),
+        busy: Default::default(),
+        most: Default::default(),
+        downloads: Default::default(),
+    });
+    let ahead = Engine::new(w.engine.dirs.clone(), http.clone(), w.engine.probe.clone());
+    let now = Engine::new(w.engine.dirs.clone(), http.clone(), w.engine.probe.clone());
+    std::thread::scope(|sc| {
+        let a = sc.spawn(|| ahead.prefetch(t, &w.catalog, "camera", None, &noop));
+        let b = sc.spawn(|| now.install(t, &w.catalog, "camera", None, &noop));
+        a.join().unwrap().unwrap();
+        b.join().unwrap().unwrap();
+    });
+    let read = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!((read(&http.most), read(&http.downloads)), (1, 1));
+}
+
+#[test]
 fn darner_refuses_files_beside_the_game() {
     let w = World::new("darner");
     let build = w.build();
@@ -822,6 +917,120 @@ fn a_renamed_vodka_fork_is_seen_running_and_opens_its_own_launcher() {
         w.engine.probe = std::sync::Arc::new(Running(name));
         assert!(w.engine.guard(t).is_err(), "{name}");
     }
+}
+
+struct Offline;
+
+impl aviary_core::net::Http for Offline {
+    fn get(
+        &self,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&str>,
+    ) -> aviary_core::error::Result<aviary_core::net::Fetched> {
+        Err(aviary_core::error::Error::Network("offline".into()))
+    }
+    fn download(
+        &self,
+        _: &str,
+        _: &[(&str, &str)],
+        _: &Path,
+        _: u64,
+        _: aviary_core::net::Progress,
+    ) -> aviary_core::error::Result<()> {
+        Err(aviary_core::error::Error::Network("offline".into()))
+    }
+}
+
+#[test]
+fn prefetch_fetches_the_next_mod_into_the_library_without_touching_the_build() {
+    let mut w = World::new("clancy");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "kerosene", Some("0.10.1"), &noop)
+        .unwrap();
+    let before = snapshot(&w.install.exe_dir());
+    assert!(aviary_core::library::get(&w.engine.dirs, "kerosene", "0.10.2").is_none());
+
+    w.engine
+        .prefetch(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    assert!(aviary_core::library::get(&w.engine.dirs, "kerosene", "0.10.2").is_some());
+    // A mod that is not installed either: fetched, not placed.
+    w.engine
+        .prefetch(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    assert!(aviary_core::library::get(&w.engine.dirs, "camera", "1.0.0").is_some());
+    assert!(!w.engine.state(t).unwrap().mods.contains_key("camera"));
+    assert_eq!(snapshot(&w.install.exe_dir()), before);
+
+    // The update that follows has its files already and needs no network.
+    w.engine.http = Arc::new(Offline);
+    w.engine
+        .update(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    assert!(
+        w.install
+            .exe_dir()
+            .join("mods/Kerosene/kerosene.asi")
+            .is_file()
+    );
+    assert_eq!(
+        w.engine.state(t).unwrap().mods["kerosene"].version,
+        "0.10.2"
+    );
+}
+
+#[test]
+fn health_matches_the_separate_checks() {
+    let w = World::new("clancy");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    let dir = w.install.exe_dir();
+    // One file gone, one changed, one file aVIary did not put there.
+    fs::remove_file(dir.join("mods/Kerosene/kerosene.asi")).unwrap();
+    fs::write(dir.join("mods/Kerosene/new-in-v2.dat"), b"tampered").unwrap();
+    fs::write(dir.join("mods/loose.dll"), b"someone else's").unwrap();
+    let health = w.engine.health(t).unwrap();
+    let repair = w.engine.repair(t).unwrap();
+    assert_eq!(health.repair.problems, repair.problems);
+    assert_eq!(health.repair.problems.len(), 2);
+    assert!(
+        health
+            .repair
+            .problems
+            .iter()
+            .any(|p| p.kind == ProblemKind::Missing)
+    );
+    assert!(
+        health
+            .repair
+            .problems
+            .iter()
+            .any(|p| p.kind == ProblemKind::Changed)
+    );
+    // The same order as the mods and their files: the list does not jump when hashing runs side by side.
+    let mut sorted = health.repair.problems.clone();
+    sorted
+        .sort_by(|a, b| (a.key.as_str(), a.path.as_str()).cmp(&(b.key.as_str(), b.path.as_str())));
+    assert_eq!(health.repair.problems, sorted);
+    assert_eq!(health.foreign, w.engine.foreign(t).unwrap());
+    assert!(health.foreign.iter().any(|f| f.name == "loose.dll"));
+    assert_eq!(
+        health.state.mods.len(),
+        w.engine.state(t).unwrap().mods.len()
+    );
+    assert!(!health.repair.roots_missing);
 }
 
 #[test]
@@ -1201,6 +1410,97 @@ fn mod_lists_switch_sets_and_share() {
             .all(|l| l.mods.is_empty())
     );
     assert_eq!(snapshot(&w.root.join("builds")), before);
+}
+
+#[test]
+fn another_installs_active_list_can_be_taken_over_here() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    for key in ["open-all-interiors", "camera"] {
+        let plan = w.engine.plan_install(t, &w.catalog, key, None).unwrap();
+        w.engine
+            .apply(t, &w.catalog, &plan.steps, &[], &noop)
+            .unwrap();
+    }
+    // A second install of the same build in another folder: nothing installed there yet.
+    let exe = w
+        .root
+        .join("Builds")
+        .join("Second")
+        .join("bin")
+        .join("larp.exe");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"fake exe").unwrap();
+    let other = Install {
+        id: Install::id_for(&exe),
+        build_id: "larpcity".into(),
+        exe,
+        label: "Second".into(),
+        origin: Origin::Manual,
+        mods_dir: None,
+        version: None,
+    };
+    let t2 = Target {
+        install: &other,
+        build: &build,
+    };
+
+    // What the first install has on, as a shared list: the same as clicking Share.
+    let from = w.engine.state(t).unwrap();
+    let shared = aviary_core::lists::active_shared(&from, &w.catalog, &[], "larp");
+    assert_eq!(
+        (&shared.name, &shared.build),
+        (&"Default".to_string(), &"larp".to_string())
+    );
+    let ids: Vec<&str> = shared.mods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["camera", "open-all-interiors", "vise"]);
+    let code = aviary_core::lists::encode(&shared);
+
+    // On the second install every one of them is yet to come.
+    let here = w.engine.state(t2).unwrap();
+    let p = aviary_core::lists::preview(
+        aviary_core::lists::decode(&code).unwrap(),
+        &w.catalog,
+        &[],
+        &here,
+    );
+    assert!(p.missing_sources.is_empty());
+    assert!(
+        p.items
+            .iter()
+            .all(|i| i.status == aviary_core::lists::ImportStatus::Install),
+        "{:?}",
+        p.items.iter().map(|i| &i.status).collect::<Vec<_>>()
+    );
+
+    // Install only what is ticked (everything but the camera) ...
+    for item in p.items.iter().filter(|i| i.id != "camera") {
+        let plan = w
+            .engine
+            .plan_install(t2, &w.catalog, item.key.as_deref().unwrap(), None)
+            .unwrap();
+        w.engine
+            .apply(t2, &w.catalog, &plan.steps, &[], &noop)
+            .unwrap();
+    }
+    let now = w.engine.state(t2).unwrap();
+    let p2 = aviary_core::lists::preview(
+        aviary_core::lists::decode(&code).unwrap(),
+        &w.catalog,
+        &[],
+        &now,
+    );
+    let status = |id: &str| p2.items.iter().find(|i| i.id == id).unwrap().status.clone();
+    assert_eq!(status("camera"), aviary_core::lists::ImportStatus::Install);
+    assert_eq!(
+        status("open-all-interiors"),
+        aviary_core::lists::ImportStatus::Installed
+    );
+    assert_eq!(status("vise"), aviary_core::lists::ImportStatus::Installed);
 }
 
 #[test]

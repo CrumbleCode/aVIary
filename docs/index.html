@@ -234,7 +234,7 @@
     <li>every download has its SHA-256 in the list. If the author swaps the file later, aVIary refuses it</li>
     <li><code>.bat</code>, <code>.cmd</code> and <code>.ps1</code> files from mods are never run</li>
   </ul>
-  <p>aVIary doesn't download game files or builds, and it doesn't write into the game folder. It only touches your build's mods folders. One exception you should know about: a few mods (Chiev VI right now) ship their own installer because part of them has to go into the game folder. The mod page says so, and the installer only starts when you click it.</p>
+  <p>aVIary doesn't download game files or builds, and it doesn't write into the game data folder. It only touches your build's mods folders — and, for a native build such as Darner Native, the <code>native\</code> folder the build generated its game program into, which is where mods like VISE have to sit. One exception you should know about: a few mods (Chiev VI right now) ship their own installer because part of them has to go into the game folder. The mod page says so, and the installer only starts when you click it.</p>
   <p>It's still early (0.1.x). If something goes wrong, <a href="https://github.com/CrumbleCode/aVIary/issues">open an issue</a> and say which build and mod it was.</p>
 </section>
 
@@ -256,7 +256,7 @@
   <h2><a href="#faq">#</a> FAQ</h2>
   <details><summary>Windows says "Windows protected your PC" when I run the installer</summary><p>The installer isn't code-signed yet, that needs a paid certificate. Click "More info" and then "Run anyway". If you'd rather not, the full source is on GitHub and you can build it yourself.</p></details>
   <details><summary>A mod broke my game</summary><p>Click "Play without mods" and start the game. If it works now, turn your mods back on one at a time to find the one causing it. You can also pick an older version on the mod's page. Please tell the mod's author too, their GitHub is linked on the mod page.</p></details>
-  <details><summary>Which build should I use?</summary><p>aVIary doesn't pick or download builds for you. It works with whichever of LarpCity, VODKA, Darner, VIctory or Clancy you already have, and shows the mods that fit.</p></details>
+  <details><summary>Which build should I use?</summary><p>aVIary doesn't pick or download builds for you. It works with whichever of LarpCity, VODKA, Darner (Classic and Native), VIctory or Clancy you already have, and shows the mods that fit.</p></details>
   <details><summary>Can I use mods that aren't in the list?</summary><p>Yes. Add the GitHub repo under Settings → Sources, or put the files in by hand. Hand-placed files show up under "Manually placed" in My mods.</p></details>
   <details><summary>I already have mods installed by hand. Will aVIary mess them up?</summary><p>No. It leaves them where they are and lists them as manually placed. If a mod you install needs to replace one of those files, it moves yours aside and puts it back when you uninstall.</p></details>
   <details><summary>How do I get rid of aVIary?</summary><p>If you want your mods folder back the way it was, uninstall your mods in aVIary first. Then remove aVIary through Windows Settings → Apps.</p></details>

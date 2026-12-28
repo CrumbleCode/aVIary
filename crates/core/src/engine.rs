@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -248,6 +249,14 @@ pub struct RepairReport {
     pub roots_missing: bool,
 }
 
+/// What the app shows right after starting: the installed mods, the files aVIary did not put
+/// there, and what the interrupted-change and file checks found.
+pub struct Health {
+    pub state: InstallState,
+    pub foreign: Vec<ForeignFile>,
+    pub repair: RepairReport,
+}
+
 fn lower(t: &TokenPath) -> String {
     t.to_string().to_lowercase()
 }
@@ -272,6 +281,14 @@ fn to_token(roots: &Roots, p: &Path) -> Option<TokenPath> {
     mk(RootToken::Mods, &roots.mods)
         .or_else(|| mk(RootToken::Exe, &roots.exe))
         .or_else(|| mk(RootToken::Root, &roots.root))
+}
+
+/// Reads the hashes an earlier run kept, once per run, and hands back the file to save them to.
+fn load_hash_memory_once(dirs: &DataDirs) -> PathBuf {
+    let memory = dirs.cache().join("file-hashes.json");
+    static LOADED: std::sync::Once = std::sync::Once::new();
+    LOADED.call_once(|| crate::crypto::load_hash_memory(&memory));
+    memory
 }
 
 impl Engine {
@@ -857,6 +874,10 @@ impl Engine {
         v: &mut ModVersion,
         progress: Progress,
     ) -> Result<Item> {
+        // "Update all" fetches the next mod while this one is placed, without the session lock: a
+        // version that is still coming in is waited for, or both would write the same `.part`.
+        let busy = library::version_lock(key, version);
+        let _busy = busy.lock().unwrap_or_else(|p| p.into_inner());
         let guessed = v.install.is_empty() && v.installer.is_none();
         let alts = std::mem::take(&mut v.fallback_assets);
         if !guessed || alts.is_empty() {
@@ -1447,6 +1468,43 @@ impl Engine {
         self.apply(t, catalog, &plan.steps, &[], progress)
     }
 
+    /// Downloads and checks the files a change would need into the library, without touching
+    /// the build, so "Update all" can fetch the next mod while the current one is placed. Does
+    /// nothing when the plan is blocked or has nothing to fetch; an error here leaves the
+    /// download to the real update, which asks again.
+    pub fn prefetch(
+        &self,
+        t: Target,
+        catalog: &Catalog,
+        key: &str,
+        version: Option<&str>,
+        progress: Progress,
+    ) -> Result<()> {
+        let key = match catalog.replacement(key) {
+            Some(_) if !self.state(t)?.mods.contains_key(key) => return Ok(()),
+            Some(cm) => cm.key.as_str(),
+            None => key,
+        };
+        let plan = self.plan_install(t, catalog, key, version)?;
+        if plan.blocked.is_some() {
+            return Ok(());
+        }
+        for s in &plan.steps {
+            if s.action == Action::Nothing {
+                continue;
+            }
+            let Some(mut v) = catalog
+                .get(&s.key)
+                .and_then(|cm| cm.entry.version(&s.version))
+                .cloned()
+            else {
+                continue;
+            };
+            self.fetch_placeable(&s.key, &s.version, &mut v, progress)?;
+        }
+        Ok(())
+    }
+
     /// The version to go back to: the newest one older than the installed one.
     pub fn previous_version(
         &self,
@@ -1549,6 +1607,11 @@ impl Engine {
     /// loader names beside the exe. Nothing else is ever shown or touched.
     pub fn foreign(&self, t: Target) -> Result<Vec<ForeignFile>> {
         let state = self.state(t)?;
+        self.foreign_in(t, &state)
+    }
+
+    /// [`Engine::foreign`] with the state already read, so a caller that has it reads it once.
+    fn foreign_in(&self, t: Target, state: &InstallState) -> Result<Vec<ForeignFile>> {
         let roots = t.roots();
         let ours: HashSet<String> = state
             .mods
@@ -1784,42 +1847,54 @@ impl Engine {
 
     // ----- repair ----------------------------------------------------------------------------------
 
+    /// What is on disk right after starting: the installed mods, the files aVIary did not put
+    /// there, and what an interrupted change left behind. The file checks and the folder walk
+    /// run next to each other.
+    pub fn health(&self, t: Target) -> Result<Health> {
+        let recovery = tx::recover(&self.dirs, &t.install.id)?;
+        let state = self.state(t)?;
+        let roots = t.roots();
+        let roots_missing = !t.install.exe.is_file();
+        let memory = load_hash_memory_once(&self.dirs);
+        let (problems, foreign) = std::thread::scope(|sc| {
+            let foreign = (!roots_missing).then(|| sc.spawn(|| self.foreign_in(t, &state)));
+            let problems = if roots_missing {
+                Vec::new()
+            } else {
+                self.check_files(&state, &roots)
+            };
+            let foreign = foreign
+                .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .unwrap_or_else(|| Ok(Vec::new()));
+            (problems, foreign)
+        });
+        let foreign = foreign?;
+        if !roots_missing {
+            crate::crypto::save_hash_memory(&memory);
+        }
+        Ok(Health {
+            state,
+            foreign,
+            repair: RepairReport {
+                recovery,
+                problems,
+                roots_missing,
+            },
+        })
+    }
+
     /// Finishes or undoes an interrupted change, then compares the state with the disk.
     pub fn repair(&self, t: Target) -> Result<RepairReport> {
         let recovery = tx::recover(&self.dirs, &t.install.id)?;
         let state = self.state(t)?;
         let roots = t.roots();
         let roots_missing = !t.install.exe.is_file();
-        let mut problems = vec![];
-        let memory = self.dirs.cache().join("file-hashes.json");
-        static LOADED: std::sync::Once = std::sync::Once::new();
-        LOADED.call_once(|| crate::crypto::load_hash_memory(&memory));
-        if !roots_missing {
-            for m in state.mods.values() {
-                for f in &m.files {
-                    let p = current_copy(&self.dirs, &state, &roots, m, f);
-                    let kind = if !p.exists() {
-                        Some(ProblemKind::Missing)
-                    } else if m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)) {
-                        None
-                    } else if crate::crypto::sha256_file_seen(&p).ok().as_deref()
-                        != Some(f.sha256.as_str())
-                    {
-                        Some(ProblemKind::Changed)
-                    } else {
-                        None
-                    };
-                    if let Some(kind) = kind {
-                        problems.push(Problem {
-                            key: m.key.clone(),
-                            name: m.name.clone(),
-                            path: f.path.to_string(),
-                            kind,
-                        });
-                    }
-                }
-            }
-        }
+        let memory = load_hash_memory_once(&self.dirs);
+        let problems = if roots_missing {
+            Vec::new()
+        } else {
+            self.check_files(&state, &roots)
+        };
         if !roots_missing {
             crate::crypto::save_hash_memory(&memory);
         }
@@ -1828,6 +1903,94 @@ impl Engine {
             problems,
             roots_missing,
         })
+    }
+
+    /// Every file of the installed mods that is gone or no longer what aVIary put there. The
+    /// hashes run side by side on as many threads as the machine offers (at most eight): looking
+    /// at a build with gigabytes of mods after an update is otherwise one long read on one thread.
+    /// The problems come back in the order of the mods and their files, not of the threads.
+    fn check_files(&self, state: &InstallState, roots: &Roots) -> Vec<Problem> {
+        struct Check<'a> {
+            m: &'a InstalledMod,
+            f: &'a FileRecord,
+            path: PathBuf,
+            kept: bool,
+        }
+        let checks: Vec<Check> = state
+            .mods
+            .values()
+            .flat_map(|m| {
+                let dirs = &self.dirs;
+                m.files.iter().map(move |f| Check {
+                    m,
+                    f,
+                    path: current_copy(dirs, state, roots, m, f),
+                    kept: m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)),
+                })
+            })
+            .collect();
+        let kind = |c: &Check| -> Option<ProblemKind> {
+            if !c.path.exists() {
+                Some(ProblemKind::Missing)
+            } else if c.kept {
+                None
+            } else if crate::crypto::sha256_file_seen(&c.path).ok().as_deref()
+                != Some(c.f.sha256.as_str())
+            {
+                Some(ProblemKind::Changed)
+            } else {
+                None
+            }
+        };
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(8)
+            .min(checks.len());
+        let found: Vec<Option<ProblemKind>> = if threads <= 1 {
+            checks.iter().map(&kind).collect()
+        } else {
+            let next = AtomicUsize::new(0);
+            let kind = &kind;
+            let parts: Vec<Vec<(usize, Option<ProblemKind>)>> = std::thread::scope(|sc| {
+                let handles: Vec<_> = (0..threads)
+                    .map(|_| {
+                        sc.spawn(|| {
+                            let mut mine = Vec::new();
+                            loop {
+                                let i = next.fetch_add(1, Ordering::Relaxed);
+                                if i >= checks.len() {
+                                    break;
+                                }
+                                mine.push((i, kind(&checks[i])));
+                            }
+                            mine
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .collect()
+            });
+            let mut out = vec![None; checks.len()];
+            for (i, k) in parts.into_iter().flatten() {
+                out[i] = k;
+            }
+            out
+        };
+        let mut problems = Vec::new();
+        for (c, k) in checks.iter().zip(found) {
+            if let Some(kind) = k {
+                problems.push(Problem {
+                    key: c.m.key.clone(),
+                    name: c.m.name.clone(),
+                    path: c.f.path.to_string(),
+                    kind,
+                });
+            }
+        }
+        problems
     }
 
     /// Puts back missing files of a mod from the library (downloading again if needed).
