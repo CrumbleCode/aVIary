@@ -230,17 +230,21 @@
     },
     {
       "id": "victory-suspect",
-      "name": "VIctory Suspect",
+      "name": "Suspect Classic",
       "family": "victory",
       "exe": [
+        "suspect-classic.exe",
         "victory-suspect.exe"
       ],
       "mods_dirs": [
         "{exe}/mods",
         "{root}/mods",
+        "{localappdata}/Suspect/mods",
         "{localappdata}/VIctorySuspect/mods"
       ],
       "processes": [
+        "suspect-classic.exe",
+        "suspect-classic-znver5.exe",
         "victory-suspect.exe",
         "victory-suspect-znver5.exe"
       ],
@@ -250,7 +254,37 @@
       },
       "no_mods_env": "SUSPECT_NO_MODS",
       "search": [
+        "{localappdata}/Suspect/versions",
         "{localappdata}/VIctorySuspect/versions"
+      ]
+    },
+    {
+      "id": "suspect-native",
+      "name": "Suspect Native",
+      "family": "victory",
+      "exe": [
+        "suspect-native.exe"
+      ],
+      "native": {
+        "dir": "native"
+      },
+      "mods_dirs": [
+        "{root}/mods",
+        "{exe}/mods",
+        "{localappdata}/Suspect/mods"
+      ],
+      "processes": [
+        "suspect-native.exe"
+      ],
+      "detect": {
+        "files_near_exe": [
+          "suspect_native.dll"
+        ],
+        "repo": "DKSus17/Suspect"
+      },
+      "no_mods_env": "SUSPECT_NATIVE_NO_MODS",
+      "search": [
+        "{localappdata}/Suspect/native"
       ]
     },
     {

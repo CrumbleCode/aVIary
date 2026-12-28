@@ -141,6 +141,37 @@ fn allowed(rule: &InstallRule, path: &str) -> bool {
         || (rule.web && path.to_ascii_lowercase().ends_with(".js"))
 }
 
+/// The `.js` files a rule covers but may not place, while it does place an `.html` page: a phone app
+/// whose rule was not marked `web`. Scripts in a mod without pages (an author's tools) are left alone.
+pub fn page_scripts_left_out(
+    rules: &[InstallRule],
+    entries: &[Entry],
+    placed: &[Placement],
+) -> Vec<String> {
+    let page = |p: &str| p.to_ascii_lowercase().ends_with(".html");
+    let mut out = Vec::new();
+    for rule in rules.iter().filter(|r| !r.web) {
+        let pattern = match rule.from.strip_suffix('/') {
+            Some(dir) => format!("{dir}/**"),
+            None => rule.from.clone(),
+        };
+        let Ok(m) = matcher(&pattern) else { continue };
+        if !placed.iter().any(|x| page(&x.from) && m.is_match(&x.from)) {
+            continue;
+        }
+        for e in entries {
+            if e.path.to_ascii_lowercase().ends_with(".js")
+                && m.is_match(&e.path)
+                && !placed.iter().any(|x| x.from == e.path)
+                && !out.contains(&e.path)
+            {
+                out.push(e.path.clone());
+            }
+        }
+    }
+    out
+}
+
 fn add(
     out: &mut BTreeMap<String, Placement>,
     from: &str,
@@ -268,6 +299,16 @@ mod tests {
         ];
         let plain = plan(&[r("scripts/phone/**", "{exe}/scripts/phone/")], &entries).unwrap();
         assert_eq!(plain.len(), 1, "without web only the page itself");
+        let rules = [r("scripts/phone/**", "{exe}/scripts/phone/")];
+        assert_eq!(
+            page_scripts_left_out(&rules, &entries, &plain),
+            ["scripts/phone/sdk/phone.js"]
+        );
+        // An author's tools in a mod without a page are no mistake.
+        let tools = [e("mods/x.asi"), e("mods/tools/render.js")];
+        let rules = [r("mods/**", "{mods}/")];
+        let placed = plan(&rules, &tools).unwrap();
+        assert!(page_scripts_left_out(&rules, &tools, &placed).is_empty());
         let mut web = r("scripts/phone/**", "{exe}/scripts/phone/");
         web.web = true;
         let tos: Vec<String> = plan(&[web.clone()], &entries)

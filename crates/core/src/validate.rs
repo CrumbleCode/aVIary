@@ -540,6 +540,12 @@ pub fn check_asset(m: &ModEntry, version: &str, zip: &Path) -> Problems {
             } else {
                 match rules::plan(&v.install, &entries) {
                     Ok(placed) => {
+                        // A page without its scripts looks installed but does nothing.
+                        for js in rules::page_scripts_left_out(&v.install, &entries, &placed) {
+                            p.push(format!(
+                                "version {version}: '{js}' belongs to a web page but is not placed; mark its rule \"web\": true"
+                            ));
+                        }
                         for l in &v.launch {
                             if !placed.iter().any(|x| x.from.eq_ignore_ascii_case(&l.from)) {
                                 p.push(format!("version {version}: launch '{}' is not placed by a program rule", l.from));
