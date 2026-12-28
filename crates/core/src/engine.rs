@@ -544,16 +544,14 @@ impl Engine {
                         path: p.clone(),
                     });
                 }
-                for c in &cm.entry.conflicts {
-                    if m.id == *c && !plan.conflicts.iter().any(|x| x.other_key == m.key) {
-                        plan.conflicts.push(PlanConflict {
-                            new_key: step.key.clone(),
-                            new_name: step.name.clone(),
-                            other_key: m.key.clone(),
-                            other_name: m.name.clone(),
-                            path: String::new(),
-                        });
-                    }
+                if at_odds(catalog, cm, m) && !plan.conflicts.iter().any(|x| x.other_key == m.key) {
+                    plan.conflicts.push(PlanConflict {
+                        new_key: step.key.clone(),
+                        new_name: step.name.clone(),
+                        other_key: m.key.clone(),
+                        other_name: m.name.clone(),
+                        path: String::new(),
+                    });
                 }
             }
             // Hotkeys: warning only.
@@ -841,7 +839,7 @@ impl Engine {
                     state.mods.values().any(|m| {
                         m.enabled
                             && !s.replaces.contains(&m.key)
-                            && (cm.entry.conflicts.contains(&m.id)
+                            && (at_odds(catalog, cm, m)
                                 || m.claims
                                     .iter()
                                     .chain(m.files.iter().map(|f| &f.path))
@@ -2409,6 +2407,15 @@ fn claimed_targets(cm: &CatalogMod, version: &str, state: &InstallState) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+/// Whether the list says these two don't go together. Either one may say so: the entry of the mod
+/// that was there first often doesn't know the newer one.
+fn at_odds(catalog: &Catalog, new: &CatalogMod, there: &InstalledMod) -> bool {
+    new.entry.conflicts.contains(&there.id)
+        || catalog
+            .get(&there.key)
+            .is_some_and(|cm| cm.entry.conflicts.contains(&new.entry.id))
 }
 
 fn check_enable_conflicts(state: &InstallState, m: &InstalledMod) -> Result<()> {
