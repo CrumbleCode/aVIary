@@ -387,6 +387,7 @@ export const api = {
   switchList: (name: string) => invoke<Report>('switch_list', { name }),
   exportList: (name: string) => invoke<SharedCodes>('export_list', { name }),
   importPreview: (text: string) => invoke<ImportPreview>('import_preview', { text }),
+  otherInstallLists: () => invoke<InstallList[]>('other_install_lists'),
   launchProgram: (key: string, index: number) => invoke<void>('launch_program', { key, index }),
   /** Says whether the mod is there once its installer closed; null when the list does not tell what to look for. */
   runInstaller: (key: string, uninstall: boolean) => invoke<boolean | null>('run_installer', { key, uninstall }),
@@ -458,4 +459,14 @@ export interface ImportPreview {
   list: { name: string; build: string; mods: { id: string; name: string; version: string }[] }
   items: ImportItem[]
   missing_sources: SharedSource[]
+}
+/** Another install's active list, as importing it here would go. */
+export interface InstallList {
+  id: string
+  label: string
+  /** Build name of that install, e.g. LarpCity. */
+  build: string
+  /** The list as a share line, to read again after new sources were added. */
+  code: string
+  preview: ImportPreview
 }

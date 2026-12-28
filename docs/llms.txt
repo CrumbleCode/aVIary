@@ -15,7 +15,7 @@
 - Installs the framework a mod needs (such as ViceHook or VISE) after asking.
 - Turns mods off by renaming their files to .off, and back on without downloading again.
 - "Play without mods" turns all mods off at once, and back on with one click.
-- Mod lists: save which mods are on and switch between lists. Lists can be shared as a code or an aviary:// link.
+- Mod lists: save which mods are on and switch between lists. Lists can be shared as a code or an aviary:// link, imported with a tick per mod, or taken over from another install set up in aVIary ("From another install").
 - Older versions of a mod can be installed; a deliberately kept version is not offered for update.
 - Update one mod or all of them. The app updates itself (signed updates).
 - Shows manually placed mod files and lets you turn them on and off.

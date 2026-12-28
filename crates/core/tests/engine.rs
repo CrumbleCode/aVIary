@@ -1204,6 +1204,97 @@ fn mod_lists_switch_sets_and_share() {
 }
 
 #[test]
+fn another_installs_active_list_can_be_taken_over_here() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    for key in ["open-all-interiors", "camera"] {
+        let plan = w.engine.plan_install(t, &w.catalog, key, None).unwrap();
+        w.engine
+            .apply(t, &w.catalog, &plan.steps, &[], &noop)
+            .unwrap();
+    }
+    // A second install of the same build in another folder: nothing installed there yet.
+    let exe = w
+        .root
+        .join("Builds")
+        .join("Second")
+        .join("bin")
+        .join("larp.exe");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"fake exe").unwrap();
+    let other = Install {
+        id: Install::id_for(&exe),
+        build_id: "larpcity".into(),
+        exe,
+        label: "Second".into(),
+        origin: Origin::Manual,
+        mods_dir: None,
+        version: None,
+    };
+    let t2 = Target {
+        install: &other,
+        build: &build,
+    };
+
+    // What the first install has on, as a shared list: the same as clicking Share.
+    let from = w.engine.state(t).unwrap();
+    let shared = aviary_core::lists::active_shared(&from, &w.catalog, &[], "larp");
+    assert_eq!(
+        (&shared.name, &shared.build),
+        (&"Default".to_string(), &"larp".to_string())
+    );
+    let ids: Vec<&str> = shared.mods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["camera", "open-all-interiors", "vise"]);
+    let code = aviary_core::lists::encode(&shared);
+
+    // On the second install every one of them is yet to come.
+    let here = w.engine.state(t2).unwrap();
+    let p = aviary_core::lists::preview(
+        aviary_core::lists::decode(&code).unwrap(),
+        &w.catalog,
+        &[],
+        &here,
+    );
+    assert!(p.missing_sources.is_empty());
+    assert!(
+        p.items
+            .iter()
+            .all(|i| i.status == aviary_core::lists::ImportStatus::Install),
+        "{:?}",
+        p.items.iter().map(|i| &i.status).collect::<Vec<_>>()
+    );
+
+    // Install only what is ticked (everything but the camera) ...
+    for item in p.items.iter().filter(|i| i.id != "camera") {
+        let plan = w
+            .engine
+            .plan_install(t2, &w.catalog, item.key.as_deref().unwrap(), None)
+            .unwrap();
+        w.engine
+            .apply(t2, &w.catalog, &plan.steps, &[], &noop)
+            .unwrap();
+    }
+    let now = w.engine.state(t2).unwrap();
+    let p2 = aviary_core::lists::preview(
+        aviary_core::lists::decode(&code).unwrap(),
+        &w.catalog,
+        &[],
+        &now,
+    );
+    let status = |id: &str| p2.items.iter().find(|i| i.id == id).unwrap().status.clone();
+    assert_eq!(status("camera"), aviary_core::lists::ImportStatus::Install);
+    assert_eq!(
+        status("open-all-interiors"),
+        aviary_core::lists::ImportStatus::Installed
+    );
+    assert_eq!(status("vise"), aviary_core::lists::ImportStatus::Installed);
+}
+
+#[test]
 fn mods_that_ship_the_same_file_each_keep_their_copy() {
     // Several mods ship their own ViceHook.dll; only one can be on, but every switched-off copy must
     // survive and none may be taken for a stranger's file.
