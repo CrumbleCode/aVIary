@@ -201,6 +201,24 @@ pub fn share(
     }
 }
 
+/// The active list of an install, shared like clicking Share: what "Import from another install"
+/// hands to the install the player is in now.
+pub fn active_shared(
+    state: &InstallState,
+    catalog: &Catalog,
+    sources: &[SourceConfig],
+    build: &str,
+) -> SharedList {
+    let v = view(state);
+    let mods = v
+        .lists
+        .iter()
+        .find(|l| l.name == v.active)
+        .map(|l| l.mods.clone())
+        .unwrap_or_default();
+    share(&v.active, &mods, catalog, sources, state, build)
+}
+
 /// One line of text to paste anywhere (Reddit, Discord).
 pub fn encode(list: &SharedList) -> String {
     format!(

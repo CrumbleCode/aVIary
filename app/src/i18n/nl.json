@@ -452,7 +452,13 @@
       "not_switchable": "Eigen installer"
     },
     "shareLinkText": "Of deel hem als korte link: wie erop klikt, opent de lijst in aVIary. De link neemt van elke mod de nieuwste versie; de regel hierboven onthoudt jouw versies.",
-    "copyLink": "Link kopiëren"
+    "copyLink": "Link kopiëren",
+    "fromInstall": "Uit andere installatie",
+    "fromInstallHelp": "Neem de modlijst over die aan staat in een andere build die je in aVIary hebt ingesteld.",
+    "fromTitle": "Importeren uit een andere installatie",
+    "fromWhich": "Overnemen uit",
+    "fromThat": "Uit {{name}}. Vink uit wat moet blijven staan; de rest wordt hier geïnstalleerd en als lijst opgeslagen.",
+    "fromEmpty": "Geen enkele andere installatie heeft mods die overgezet kunnen worden."
   },
   "links": {
     "bad": "Die link kon niet gelezen worden.",

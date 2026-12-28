@@ -651,6 +651,58 @@ async fn import_preview(app: AppState<'_>, text: String) -> Res<ImportPreview> {
     .await
 }
 
+/// Another install's active list, ready to import here: what "Import from another install" offers.
+#[derive(serde::Serialize)]
+struct OtherInstallList {
+    id: String,
+    label: String,
+    /// Build name of that install (e.g. LarpCity).
+    build: String,
+    /// The same list as a share line, so a later import re-reads it once new sources are added.
+    code: String,
+    preview: ImportPreview,
+}
+
+/// The other installs aVIary manages, each with the mods of its active list as importing them into
+/// the current install would go. Installs whose list has no mods to bring along are left out.
+#[tauri::command]
+async fn other_install_lists(app: AppState<'_>) -> Res<Vec<OtherInstallList>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, true);
+        let s = lock(&app.session);
+        let builds = s.builds_offline();
+        let here = s.target(&builds, None)?;
+        let here_state = s.engine.state(here)?;
+        let mut out = vec![];
+        for i in &s.config.installs {
+            if i.id == here.install.id {
+                continue;
+            }
+            let Ok(t) = s.target(&builds, Some(&i.id)) else {
+                continue;
+            };
+            let state = s.engine.state(t)?;
+            let build = t.build.family.clone().unwrap_or_else(|| t.build.id.clone());
+            let shared = aviary_core::lists::active_shared(&state, &cat, &s.config.sources, &build);
+            if shared.mods.is_empty() {
+                continue;
+            }
+            let code = aviary_core::lists::encode(&shared);
+            let preview = aviary_core::lists::preview(shared, &cat, &s.config.sources, &here_state);
+            out.push(OtherInstallList {
+                id: i.id.clone(),
+                label: i.label.clone(),
+                build: t.build.name.clone(),
+                code,
+                preview,
+            });
+        }
+        Ok(out)
+    })
+    .await
+}
+
 /// Starts one of a mod's own programs (a co-op launcher, a companion app). Only a file aVIary placed
 /// for that mod and that is unchanged since; it runs from its own folder and aVIary does not wait.
 #[tauri::command]
@@ -1411,6 +1463,7 @@ pub fn run() {
             switch_list,
             export_list,
             import_preview,
+            other_install_lists,
             run_installer,
             extra_plan,
             install_extra,
