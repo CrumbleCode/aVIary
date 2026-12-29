@@ -151,6 +151,45 @@ fn fetch_cached(
     }
 }
 
+/// How long an answer of GitHub is used before asking again. Without an account GitHub answers 60
+/// questions an hour, and every followed mod takes two.
+const GITHUB_FRESH: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Like [`fetch_cached`], but asks at most once per [`GITHUB_FRESH`].
+fn fetch_github(http: &dyn Http, dirs: &DataDirs, cache_name: &str, url: &str) -> Result<Vec<u8>> {
+    let asked = dirs.cache().join(format!("{cache_name}.asked"));
+    let fresh = std::fs::metadata(&asked)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < GITHUB_FRESH));
+    if fresh && let Ok(b) = std::fs::read(dirs.cache().join(cache_name)) {
+        return Ok(b);
+    }
+    let (bytes, stale) =
+        fetch_cached(http, dirs, cache_name, url, &GH_HEADERS).map_err(|e| match e {
+            Error::Network(m) if m.contains("HTTP 403") || m.contains("HTTP 429") => {
+                Error::GithubLimit(m)
+            }
+            e => e,
+        })?;
+    if !stale {
+        let _ = std::fs::write(&asked, "");
+    }
+    Ok(bytes)
+}
+
+/// The next load asks GitHub again for every followed mod.
+pub fn ask_github_again(dirs: &DataDirs) {
+    let Ok(rd) = std::fs::read_dir(dirs.cache()) else {
+        return;
+    };
+    for f in rd.flatten() {
+        let n = f.file_name().to_string_lossy().to_string();
+        if n.starts_with("gh-") && n.ends_with(".asked") {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
 /// Loads a signed index: `url` and `url + ".sig"`. With `public_key` the signature must match.
 ///
 /// Each URL has a cache of its own, and a URL whose list or signature is wrong is skipped for the next
@@ -304,7 +343,7 @@ pub fn load_cached(dirs: &DataDirs, public_key: Option<&str>) -> Option<Catalog>
             fit: BTreeMap::new(),
         });
     }
-    Some(finish(cat))
+    Some(with_own(cat, dirs))
 }
 
 /// Fills in how well every mod fits every build.
@@ -381,7 +420,43 @@ pub fn load(
             Err(e) => cat.problems.push(problem(&s.id, &s.name, &e)),
         }
     }
+    with_own(cat, dirs)
+}
+
+/// The catalog with the player's own files as they are now, and with the helpers that mods from
+/// GitHub turned out to need (known once a version is downloaded).
+pub fn with_own(mut cat: Catalog, dirs: &DataDirs) -> Catalog {
+    cat.mods.retain(|m| m.source_id != crate::own::LOCAL_ID);
+    for m in cat
+        .mods
+        .iter_mut()
+        .filter(|m| crate::own::is_own(&m.source_id))
+    {
+        let mut versions: Vec<_> = m.entry.versions.iter().collect();
+        versions.sort_by(|a, b| crate::model::compare_versions(&b.version, &a.version));
+        if let Some(i) = versions
+            .iter()
+            .find_map(|v| crate::library::get(dirs, &m.key, &v.version))
+        {
+            let needs = i.placing().needs;
+            m.entry.requires = crate::own::requirements(&needs, &m.entry.id);
+        }
+    }
+    cat.mods.extend(crate::own::entries(dirs));
     finish(cat)
+}
+
+/// What a GitHub link leads to, without following it yet.
+pub fn look_up(
+    http: &dyn Http,
+    dirs: &DataDirs,
+    source: &SourceConfig,
+    preferred_build: Option<&str>,
+) -> Result<CatalogMod> {
+    load_source(http, dirs, source, preferred_build)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::NotFound(source.name.clone()))
 }
 
 fn merge_builds(builds: &mut Vec<BuildDef>, newer: Vec<BuildDef>) {
@@ -441,8 +516,20 @@ fn load_source(
                 })
                 .collect())
         }
-        SourceKind::Github { owner, repo } => {
-            let entry = github_entry(http, dirs, &s.id, owner, repo, preferred_build)?;
+        SourceKind::Github {
+            owner,
+            repo,
+            prereleases,
+        } => {
+            let entry = github_entry(
+                http,
+                dirs,
+                &s.id,
+                owner,
+                repo,
+                preferred_build,
+                *prereleases,
+            )?;
             Ok(vec![CatalogMod {
                 key: key_for(&s.id, &entry.id),
                 fit: BTreeMap::new(),
@@ -551,7 +638,7 @@ pub fn pick_assets<'a>(assets: &'a [GhAsset], preferred_build: Option<&str>) -> 
             zips.insert(0, a);
         }
     }
-    zips.extend(named(&[".dll", ".asi"]));
+    zips.extend(named(&[".dll", ".asi", ".luau"]));
     zips
 }
 
@@ -582,29 +669,35 @@ pub fn github_entry(
     owner: &str,
     repo: &str,
     preferred_build: Option<&str>,
+    prereleases: bool,
 ) -> Result<ModEntry> {
-    let (repo_json, _) = fetch_cached(
+    let repo_json = fetch_github(
         http,
         dirs,
         &format!("gh-{source_id}-repo.json"),
         &format!("https://api.github.com/repos/{owner}/{repo}"),
-        &GH_HEADERS,
     )?;
     let r: GhRepo = serde_json::from_slice(&repo_json)
         .map_err(|e| Error::Invalid(format!("GitHub repo: {e}")))?;
-    let (rel_json, _) = fetch_cached(
+    let rel_json = fetch_github(
         http,
         dirs,
         &format!("gh-{source_id}-releases.json"),
         &format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=15"),
-        &GH_HEADERS,
     )?;
     let releases: Vec<GhRelease> = serde_json::from_slice(&rel_json)
         .map_err(|e| Error::Invalid(format!("GitHub releases: {e}")))?;
     let mut versions = vec![];
     let mut downloads = 0;
+    // A mod that only has test versions so far is offered with those.
+    let stable = releases
+        .iter()
+        .any(|r| !r.draft && !r.prerelease && pick_asset(&r.assets, preferred_build).is_some());
     for rel in releases.iter().filter(|r| !r.draft) {
         downloads += rel.assets.iter().map(|a| a.download_count).sum::<u64>();
+        if rel.prerelease && stable && !prereleases {
+            continue;
+        }
         let picked = pick_assets(&rel.assets, preferred_build);
         let Some((first, rest)) = picked.split_first() else {
             continue;
@@ -639,7 +732,7 @@ pub fn github_entry(
     }
     if versions.is_empty() {
         return Err(Error::NotFound(format!(
-            "{owner}/{repo} has no release with a .zip, .dll or .asi file"
+            "{owner}/{repo} has no release with a .zip, .dll, .asi or .luau file"
         )));
     }
     let mut summary = Text::new();
@@ -701,7 +794,11 @@ pub fn github_source_from_url(url: &str) -> Result<SourceConfig> {
     Ok(SourceConfig {
         id: format!("gh-{}-{}", owner.to_lowercase(), repo.to_lowercase()).replace('.', "-"),
         name: format!("{owner}/{repo}"),
-        kind: SourceKind::Github { owner, repo },
+        kind: SourceKind::Github {
+            owner,
+            repo,
+            prereleases: false,
+        },
         enabled: true,
     })
 }

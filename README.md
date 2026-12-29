@@ -25,7 +25,8 @@ fixtures/         fake build folders and test mod zips (no real game files)
 - **Mod lists**: save which mods are on as a named list (a co-op set, a god-mode playthrough) and switch your whole set in one click. Share a list as one line of text (`AVIARY-LIST:…`); importing it installs the mods that are missing, and the mods to skip can be unticked. **From another install** brings the active list of another build you have set up straight into this one.
 - **Versions**: pick an older release of a mod on its page; the newest is the default.
 - **Favorites**: the star of a mod keeps it under Favorites. Its number is the stars on GitHub plus the favorites in aVIary. No account needed.
-- **Sources**: besides aVIary's own checked list, players can add someone else's signed list or a GitHub repository under Settings → Sources. Those mods show as not checked by aVIary.
+- **Mods that are not in the list**: My mods → Add a mod takes a GitHub link (aVIary follows its releases) or a file from your PC, also by dropping it on the page. aVIary works out where the files go and which helper they need. These mods show as not checked by aVIary.
+- **Other mod lists**: someone else's list, signed or not, is added under Settings → Mod lists.
 
 ## Integrations
 

@@ -3,17 +3,21 @@
 //! Every command runs its work on a blocking thread so the window never freezes, and returns errors as
 //! `{ kind, detail }`; the UI turns `kind` into one plain sentence and one button.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use aviary_core::catalog::{Catalog, OFFICIAL_ID, github_source_from_url};
+use aviary_core::catalog::{
+    Catalog, CatalogMod, OFFICIAL_ID, ask_github_again, github_source_from_url, look_up, with_own,
+};
 use aviary_core::community::{Community, FavoriteCount, FavoriteCounts, Me};
 use aviary_core::config::{ImportChoice, Origin, SourceConfig, SourceKind};
 use aviary_core::detect::{self, Detected};
 use aviary_core::engine::{Engine, InstallPlan, PlannedMod, Report, Target};
 use aviary_core::favorites::{Favorite, Favorites};
+use aviary_core::guess::Place;
+use aviary_core::own::{self, FileLook, LOCAL_ID};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -327,10 +331,17 @@ async fn catalog_cached(app: AppState<'_>) -> Res<Option<Arc<Catalog>>> {
 }
 
 #[tauri::command]
-async fn catalog(app: AppState<'_>, refresh: bool) -> Res<Arc<Catalog>> {
+async fn catalog(app: AppState<'_>, refresh: bool, now: Option<bool>) -> Res<Arc<Catalog>> {
     let app = app.inner().clone();
     let t = Instant::now();
-    let c = blocking(move || Ok(catalog_for(&app, refresh))).await?;
+    let c = blocking(move || {
+        // The player asked: followed GitHub mods are looked up again too.
+        if now == Some(true) {
+            ask_github_again(&lock(&app.session).dirs);
+        }
+        Ok(catalog_for(&app, refresh))
+    })
+    .await?;
     log::info!(
         "catalog: {} mods in {} ms (refresh: {refresh})",
         c.mods.len(),
@@ -393,9 +404,15 @@ async fn installed(app: AppState<'_>) -> Res<Option<Installed>> {
 }
 
 #[tauri::command]
-async fn plan_install(app: AppState<'_>, key: String, version: Option<String>) -> Res<InstallPlan> {
+async fn plan_install(
+    handle: AppHandle,
+    app: AppState<'_>,
+    key: String,
+    version: Option<String>,
+) -> Res<InstallPlan> {
     let app = app.inner().clone();
     blocking(move || {
+        learn_needs(&app, &key, version.as_deref(), &progress_emitter(handle));
         let cat = catalog_for(&app, false);
         let s = lock(&app.session);
         let builds = cat.builds.clone();
@@ -403,6 +420,53 @@ async fn plan_install(app: AppState<'_>, key: String, version: Option<String>) -
         Ok(s.engine.plan_install(t, &cat, &key, version.as_deref())?)
     })
     .await
+}
+
+/// A mod followed from GitHub does not say which helpers it needs; its files do. They are fetched
+/// before the plan is made, so that the plan can include VISE or ViceHook. A large download is asked
+/// about first, and a failure shows when the mod is installed.
+fn learn_needs(app: &App, key: &str, version: Option<&str>, progress: aviary_core::net::Progress) {
+    let cat = catalog_for(app, false);
+    let Some(m) = cat
+        .get(key)
+        .filter(|m| aviary_core::own::is_own(&m.source_id) && m.source_id != LOCAL_ID)
+    else {
+        return;
+    };
+    let v = match version {
+        Some(v) => m.entry.version(v),
+        None => m.entry.latest(),
+    };
+    let Some(v) = v.filter(|v| v.asset.size < aviary_core::archive::LARGE_DOWNLOAD_BYTES) else {
+        return;
+    };
+    let fetched = (|| {
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app.session);
+            let t = s.target(&cat.builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
+        Engine::new(dirs, http, probe).prefetch(t, &cat, key, Some(&v.version), progress)
+    })();
+    if let Err(e) = fetched {
+        log::warn!("looking into {key}: {e}");
+        return;
+    }
+    let dirs = lock(&app.session).dirs.clone();
+    let mut held = lock(&app.catalog);
+    if let Some(c) = held.take() {
+        *held = Some(Arc::new(with_own(Arc::unwrap_or_clone(c), &dirs)));
+    }
 }
 
 fn progress_emitter(handle: AppHandle) -> impl Fn(u64, Option<u64>) + Sync {
@@ -965,6 +1029,8 @@ struct SourceView {
     detail: String,
     enabled: bool,
     removable: bool,
+    /// Test versions are offered too (GitHub only).
+    prereleases: bool,
 }
 
 fn sources_view(s: &Session) -> Vec<SourceView> {
@@ -975,6 +1041,7 @@ fn sources_view(s: &Session) -> Vec<SourceView> {
         detail: "github.com/CrumbleCode/aVIary-registry".into(),
         enabled: true,
         removable: false,
+        prereleases: false,
     }];
     for src in &s.config.sources {
         let (kind, detail) = match &src.kind {
@@ -986,7 +1053,9 @@ fn sources_view(s: &Session) -> Vec<SourceView> {
                 },
                 url.clone(),
             ),
-            SourceKind::Github { owner, repo } => ("github", format!("github.com/{owner}/{repo}")),
+            SourceKind::Github { owner, repo, .. } => {
+                ("github", format!("github.com/{owner}/{repo}"))
+            }
         };
         v.push(SourceView {
             id: src.id.clone(),
@@ -995,6 +1064,13 @@ fn sources_view(s: &Session) -> Vec<SourceView> {
             detail,
             enabled: src.enabled,
             removable: true,
+            prereleases: matches!(
+                src.kind,
+                SourceKind::Github {
+                    prereleases: true,
+                    ..
+                }
+            ),
         });
     }
     v
@@ -1073,6 +1149,138 @@ async fn set_source(
         s.save()?;
         *lock(&app.catalog) = None;
         Ok(sources_view(&s))
+    })
+    .await
+}
+
+/// A mod behind a GitHub link, before it is followed.
+#[derive(Serialize)]
+struct RepoLook {
+    #[serde(rename = "mod")]
+    found: CatalogMod,
+    /// The same mod in aVIary's own list.
+    known: Option<String>,
+    /// It is followed already.
+    followed: bool,
+}
+
+#[tauri::command]
+async fn look_up_repo(app: AppState<'_>, url: String) -> Res<RepoLook> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let src = github_source_from_url(&url)?;
+        let cat = catalog_for(&app, false);
+        let known = cat
+            .mods
+            .iter()
+            .find(|m| {
+                m.source_id == OFFICIAL_ID
+                    && aviary_core::validate::github_owner_repo(&m.entry.homepage)
+                        .is_some_and(|(o, r)| format!("{o}/{r}").eq_ignore_ascii_case(&src.name))
+            })
+            .map(|m| m.key.clone());
+        let (dirs, http, build, followed) = {
+            let s = lock(&app.session);
+            (
+                s.dirs.clone(),
+                s.engine.http.clone(),
+                s.config.active_install().map(|i| i.build_id.clone()),
+                s.config.sources.iter().any(|x| x.id == src.id && x.enabled),
+            )
+        };
+        let found = look_up(http.as_ref(), &dirs, &src, build.as_deref())?;
+        Ok(RepoLook {
+            found,
+            known,
+            followed,
+        })
+    })
+    .await
+}
+
+/// Whether test versions of a followed mod are offered.
+#[tauri::command]
+async fn set_prereleases(app: AppState<'_>, id: String, on: bool) -> Res<Vec<SourceView>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut s = lock(&app.session);
+        for x in s.config.sources.iter_mut().filter(|x| x.id == id) {
+            if let SourceKind::Github { prereleases, .. } = &mut x.kind {
+                *prereleases = on;
+            }
+        }
+        s.save()?;
+        *lock(&app.catalog) = None;
+        Ok(sources_view(&s))
+    })
+    .await
+}
+
+/// What aVIary makes of a file from the player's computer. Nothing is kept yet.
+#[tauri::command]
+async fn look_at_file(app: AppState<'_>, path: String, place: Option<Place>) -> Res<FileLook> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, false);
+        let dirs = lock(&app.session).dirs.clone();
+        Ok(own::look(&dirs, &cat, Path::new(&path), place)?)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct AddedFile {
+    key: String,
+    version: String,
+    catalog: Arc<Catalog>,
+}
+
+/// The catalog after a change to the player's own files, without going online.
+fn own_changed(app: &App) -> Arc<Catalog> {
+    let cat = catalog_for(app, false);
+    let dirs = lock(&app.session).dirs.clone();
+    let cat = Arc::new(with_own(Arc::unwrap_or_clone(cat), &dirs));
+    *lock(&app.catalog) = Some(cat.clone());
+    cat
+}
+
+/// Keeps a file as a mod, or as a new version of the mod `into`.
+#[tauri::command]
+async fn add_file(
+    app: AppState<'_>,
+    path: String,
+    name: String,
+    version: String,
+    place: Option<Place>,
+    into: Option<String>,
+) -> Res<AddedFile> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let dirs = lock(&app.session).dirs.clone();
+        let (key, version) = own::add(
+            &dirs,
+            Path::new(&path),
+            &name,
+            &version,
+            place,
+            into.as_deref(),
+        )?;
+        Ok(AddedFile {
+            key,
+            version,
+            catalog: own_changed(&app),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_file(app: AppState<'_>, key: String) -> Res<Arc<Catalog>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let dirs = lock(&app.session).dirs.clone();
+        own::remove(&dirs, &key)?;
+        Ok(own_changed(&app))
     })
     .await
 }
@@ -1478,6 +1686,11 @@ pub fn run() {
             sources,
             add_source,
             set_source,
+            look_up_repo,
+            set_prereleases,
+            look_at_file,
+            add_file,
+            remove_file,
             storage,
             clean_up,
             diagnostics,

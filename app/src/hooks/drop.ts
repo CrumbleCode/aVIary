@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 
-/** Calls `onFolder` with the first path dropped on the window while `active`. */
+/** Calls `onFolder` with the first path (a folder or a file) dropped on the window while `active`. */
 export function useFolderDrop(active: boolean, onFolder: (path: string) => void) {
   const cb = useRef(onFolder)
   useEffect(() => {

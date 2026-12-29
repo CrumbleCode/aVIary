@@ -1,13 +1,17 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, toUiError, tr, type InstalledMod, type UiError } from '../api'
+import { api, latestVersion, toUiError, tr, type InstalledMod, type SourceView, type UiError } from '../api'
 import { EmptyIcon, Loading, ModArt, ModImage } from '../components/Visuals'
-import { Download, FolderOpen, History, MoreHorizontal, Play, Trash2, Wrench } from 'lucide-react'
+import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react'
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
+import { AddMod } from '../components/AddMod'
+import { LOCAL, addedMods, type Added } from '../addMod'
+import { useFolderDrop } from '../hooks/drop'
 import { useFlow } from '../flow/context'
-import { modStatus, useCatalog, useInstalled, useRefresh } from '../hooks/data'
+import { keys, modStatus, useCatalog, useInstalled, useSources, useRefresh } from '../hooks/data'
 import { replacements } from '../replaced'
 import { takeovers } from '../takeover'
 
@@ -29,7 +33,12 @@ export function MyMods({
   const catalog = useCatalog()
   const flow = useFlow()
   const refresh = useRefresh()
+  const qc = useQueryClient()
+  const sources = useSources()
   const [menu, setMenu] = useState<string | null>(null)
+  const [adding, setAdding] = useState<{ file?: string; into?: string } | null>(null)
+  const [checking, setChecking] = useState(false)
+  useFolderDrop(!importText, (file) => setAdding((a) => ({ ...a, file })))
 
   if (installed.isPending) return <Loading label={t('common.loading')} />
   if (installed.isError) return <ErrorBox error={toUiError(installed.error)} action={() => void installed.refetch()} />
@@ -52,6 +61,38 @@ export function MyMods({
     return successors.has(m.key) || (!!c && modStatus(c, data) === 'update')
   }
   const updatable = mods.filter(hasUpdate)
+  const added = addedMods(catalog.data, sources.data ?? [], Object.keys(data.state.mods))
+  const sourceOf = (m: InstalledMod) => sources.data?.find((s) => s.id === m.source && s.kind === 'github')
+  const setSources = (s: SourceView[]) => {
+    qc.setQueryData(keys.sources, s)
+    void qc.invalidateQueries({ queryKey: keys.catalog })
+  }
+  const failed = (e: unknown) => flow.run('', () => Promise.reject(e))
+  const testVersions = (s: SourceView) => (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={s.prereleases}
+      title={t('addmod.testVersionsHelp')}
+      onClick={() => (setMenu(null), void api.setPrereleases(s.id, !s.prereleases).then(setSources).catch(failed))}
+    >
+      <FlaskConical size={15} />
+      {s.prereleases ? t('addmod.testVersionsOff') : t('addmod.testVersions')}
+    </button>
+  )
+  const forget = (a: Added) => {
+    setMenu(null)
+    if (a.source) void api.setSource(a.source.id, null, true).then(setSources).catch(failed)
+    else void api.removeFile(a.id).then((c) => qc.setQueryData(keys.catalog, c)).catch(failed)
+  }
+  const checkNow = () => {
+    setChecking(true)
+    void api
+      .catalog(true, true)
+      .then((c) => qc.setQueryData(keys.catalog, c))
+      .catch(failed)
+      .finally(() => setChecking(false))
+  }
   const problems = data.repair.problems
   const known = takeovers(
     data.foreign.map((f) => f.path),
@@ -92,6 +133,10 @@ export function MyMods({
           <button type="button" className="btn-secondary" onClick={() => void api.openModsFolder()}>
             <FolderOpen size={16} />
             {t('mymods.showFolder')}
+          </button>
+          <button type="button" className={updatable.length > 0 ? 'btn-secondary' : 'btn-primary'} onClick={() => setAdding({})}>
+            <Plus size={16} />
+            {t('addmod.title')}
           </button>
           {updatable.length > 0 && (
             <button type="button" className="btn-primary" onClick={updateAll}>
@@ -185,7 +230,7 @@ export function MyMods({
                     {m.host && ` · ${t('mymods.runsOn', { host: data.state.mods[m.host.key]?.name ?? m.host.key })}`}
                     {next && ` · ${t('mymods.replacedBy', { name: next.entry.name })}`}
                     {!m.enabled && m.off_for && ` · ${t('mymods.offFor', { host: data.state.mods[m.off_for]?.name ?? m.off_for })}`}
-                    {m.source !== 'official' && ` · ${t('mymods.fromSource', { source: c?.source_name ?? m.source })}`}
+                    {m.source === LOCAL ? ` · ${t('addmod.fromFile')}` : m.source !== 'official' && ` · ${t('mymods.fromSource', { source: c?.source_name ?? m.source })}`}
                   </span>
                 </button>
                 {hasUpdate(m) && (
@@ -223,6 +268,13 @@ export function MyMods({
                         <History size={15} />
                         {t('mymods.restorePrevious')}
                       </button>
+                      {m.source === LOCAL && c && (
+                        <button type="button" role="menuitem" onClick={() => (setMenu(null), setAdding({ into: m.key }))}>
+                          <Plus size={15} />
+                          {t('addmod.newVersion')}
+                        </button>
+                      )}
+                      {sourceOf(m) && testVersions(sourceOf(m)!)}
                       <button type="button" role="menuitem" onClick={() => (setMenu(null), void api.openModsFolder())}>
                         <FolderOpen size={15} />
                         {t('mymods.showFolder')}
@@ -238,6 +290,79 @@ export function MyMods({
             )
           })}
         </ul>
+      )}
+
+      {added.length > 0 && (
+        <section className="manual">
+          <div className="section-head">
+            <h2>{t('addmod.section')}</h2>
+            {(sources.data ?? []).some((s) => s.kind === 'github') && (
+              <button type="button" className="btn-secondary small" disabled={checking} onClick={checkNow}>
+                <RefreshCw size={14} className={checking ? 'spin' : undefined} />
+                {t('settings.checkUpdates')}
+              </button>
+            )}
+          </div>
+          <p className="muted">{t('addmod.sectionHelp')}</p>
+          <ul className="mod-list">
+            {added.map((a) => {
+              const v = a.mod && latestVersion(a.mod.entry)
+              const name = a.mod?.entry.name ?? a.source?.name ?? a.id
+              const paused = a.source && !a.source.enabled
+              return (
+                <li key={a.id} className={paused ? 'mod-row off' : 'mod-row'}>
+                  <div className="row-thumb">
+                    {a.mod ? (
+                      <ModImage entry={a.mod.entry} className="card-img" />
+                    ) : (
+                      <ModArt entry={{ name, homepage: a.source ? `https://${a.source.detail}` : '', category: [], kind: 'mod', images: [] }} />
+                    )}
+                  </div>
+                  <button type="button" className="mod-row-main" disabled={!a.mod} onClick={() => a.mod && onOpen(a.mod.key)}>
+                    <strong>{name}</strong>
+                    <span className="muted small">
+                      {v && `${v.version} · `}
+                      {a.source ? a.source.detail : t('addmod.fromFile')}
+                      {a.problem && ` · ${t(a.problem === 'not_found' ? 'addmod.noRelease' : `errors.${a.problem}`, { defaultValue: t('errors.other') })}`}
+                    </span>
+                  </button>
+                  {paused ? (
+                    <button type="button" className="btn-secondary small" onClick={() => void api.setSource(a.source!.id, true).then(setSources).catch(failed)}>
+                      {t('addmod.followAgain')}
+                    </button>
+                  ) : (
+                    a.mod && (
+                      <button type="button" className="btn-primary small" onClick={() => flow.install(a.mod!)}>
+                        {t('discover.install')}
+                      </button>
+                    )
+                  )}
+                  <div className="menu-wrap">
+                    <button type="button" className="btn-icon" aria-label={t('mymods.menu')} aria-expanded={menu === a.id} onClick={() => setMenu(menu === a.id ? null : a.id)}>
+                      <MoreHorizontal size={18} />
+                    </button>
+                    {menu === a.id && (
+                      <div className="menu" role="menu" onMouseLeave={() => setMenu(null)}>
+                        {a.source ? (
+                          testVersions(a.source)
+                        ) : (
+                          <button type="button" role="menuitem" onClick={() => (setMenu(null), setAdding({ into: a.id }))}>
+                            <Plus size={15} />
+                            {t('addmod.newVersion')}
+                          </button>
+                        )}
+                        <button type="button" role="menuitem" className="danger" onClick={() => forget(a)}>
+                          <Trash2 size={15} />
+                          {t('settings.removeGame')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
       )}
 
       {data.foreign.length > 0 && (
@@ -291,6 +416,7 @@ export function MyMods({
           </ul>
         </section>
       )}
+      {adding && <AddMod file={adding.file} into={adding.into} onClose={() => setAdding(null)} onOpen={onOpen} />}
     </div>
   )
 }

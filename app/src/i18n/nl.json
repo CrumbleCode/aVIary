@@ -64,7 +64,7 @@
     "sortPopular": "Populair",
     "sortNew": "Nieuw",
     "sortUpdated": "Pas bijgewerkt",
-    "sortName": "Naam (A\u2013Z)",
+    "sortName": "Naam (A–Z)",
     "install": "Installeren",
     "installed": "Geïnstalleerd",
     "update": "Bijwerken",
@@ -249,13 +249,12 @@
     "theme": "Thema",
     "dark": "Donker",
     "light": "Licht",
-    "sources": "Waar mods vandaan komen",
-    "sourcesHelp": "De eigen lijst van aVIary wordt door mensen gecontroleerd. Je kunt de GitHub-pagina van een mod of een andere modlijst toevoegen; die worden niet door aVIary gecontroleerd.",
+    "sources": "Modlijsten",
+    "sourcesHelp": "De lijst van aVIary wordt door mensen gecontroleerd. Hier kun je lijsten van anderen toevoegen; die controleert aVIary niet.",
     "addSource": "Toevoegen",
-    "addSourcePlaceholder": "https://github.com/auteur/mod",
+    "addSourcePlaceholder": "https://…/index.json",
     "sourceKey": "Sleutel van de lijst (niet verplicht)",
     "sourceOfficial": "Gecontroleerd door aVIary",
-    "sourceGithub": "GitHub-pagina, niet gecontroleerd",
     "sourceList": "Modlijst, niet gecontroleerd",
     "sourceListSigned": "Modlijst met sleutel",
     "updates": "Updates",
@@ -271,7 +270,9 @@
     "about": "Over",
     "disclaimer": "Niet verbonden aan Rockstar Games of Take-Two Interactive. Bevat geen spelbestanden. Gebruik alleen je eigen, legaal verkregen exemplaar.",
     "openSource": "aVIary is gratis en open source (MIT).",
-    "appearance": "Weergave"
+    "appearance": "Weergave",
+    "isMod": "Dit is één mod, geen lijst. Die voeg je toe bij Mijn mods.",
+    "toMyMods": "Naar Mijn mods"
   },
   "dialogs": {
     "depTitle": "Er is een hulpprogramma nodig",
@@ -347,7 +348,8 @@
     "hostTitleOwn": "{{host}} heeft een eigen {{helper}}",
     "replaced": "{{name}} komt in de plaats van: {{names}}.",
     "extensionsIn": "Mee geïnstalleerd: {{names}}. Je kunt uitbreidingen in Mijn mods uitzetten of verwijderen.",
-    "extensionsFailed": "Kon niet worden gedownload: {{names}}. De mod zelf is geïnstalleerd. Je kunt de uitbreiding zelf installeren via Ontdekken."
+    "extensionsFailed": "Kon niet worden gedownload: {{names}}. De mod zelf is geïnstalleerd. Je kunt de uitbreiding zelf installeren via Ontdekken.",
+    "unverifiedFile": "{{mod}} komt van je eigen pc. Niemand bij aVIary heeft hem gecontroleerd. Installeer hem alleen als je de maker vertrouwt."
   },
   "errors": {
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",
@@ -364,7 +366,9 @@
     "not_found": "We konden niet vinden wat we zochten.",
     "invalid": "Dit kan niet met jouw spel.",
     "other": "Er ging iets mis.",
-    "sources": "Sommige modbronnen konden niet geladen worden."
+    "sources": "Sommige modbronnen konden niet geladen worden.",
+    "not_a_mod": "Hier zit geen mod in die aVIary kan plaatsen. Kies een .zip, .asi, .dll of .luau. Een .rar of .7z pak je eerst uit.",
+    "github_limit": "GitHub laat nu even geen vragen meer toe. Probeer het binnen een uur opnieuw."
   },
   "appUpdate": {
     "title": "aVIary {{version}} is er",
@@ -458,7 +462,8 @@
     "fromTitle": "Importeren uit een andere installatie",
     "fromWhich": "Overnemen uit",
     "fromThat": "Uit {{name}}. Vink uit wat moet blijven staan; de rest wordt hier geïnstalleerd en als lijst opgeslagen.",
-    "fromEmpty": "Geen enkele andere installatie heeft mods die overgezet kunnen worden."
+    "fromEmpty": "Geen enkele andere installatie heeft mods die overgezet kunnen worden.",
+    "ownLeftOut": "Niet in de lijst, want ze komen van je eigen pc: {{names}}."
   },
   "links": {
     "bad": "Die link kon niet gelezen worden.",
@@ -482,5 +487,54 @@
     "failed": "Installeren is niet gelukt: {{detail}}",
     "stopped": "Gestopt. Er is niets bewaard.",
     "on": "Zet de mod eerst aan."
+  },
+  "addmod": {
+    "title": "Mod toevoegen",
+    "text": "Staat een mod niet bij Ontdekken? Voeg hem hier toe. aVIary installeert hem en houdt hem bij zoals elke andere mod.",
+    "fromGithub": "Van GitHub",
+    "find": "Zoeken",
+    "or": "of",
+    "drop": "Sleep een bestand hierheen of klik om te kiezen",
+    "dropHelp": ".zip, .asi, .dll of .luau van je pc",
+    "pickTitle": "Kies een modbestand",
+    "files": "Modbestanden",
+    "found": "Gevonden",
+    "view": "Bekijken",
+    "onlyAdd": "Alleen toevoegen",
+    "known": "{{mod}} staat al in aVIary en is gecontroleerd. Installeer hem daar.",
+    "knownFile": "Dit bestand is {{mod}} uit aVIary. Installeer hem daar, dan krijg je ook updates.",
+    "repoNote": "Niemand bij aVIary heeft deze mod gecontroleerd. Installeer hem alleen als je de maker vertrouwt. Nieuwe versies verschijnen vanzelf bij je updates.",
+    "fileNote": "Niemand bij aVIary heeft dit bestand gecontroleerd. Installeer het alleen als je de maker vertrouwt.",
+    "name": "Naam",
+    "addAs": "Toevoegen als",
+    "asVersion": "Nieuwe versie van {{mod}}",
+    "asNew": "Een nieuwe mod",
+    "newVersion": "Nieuwe versie toevoegen",
+    "newVersionOf": "Nieuwe versie van {{mod}}",
+    "goesTo": "Waar komt de mod?",
+    "auto": "Automatisch",
+    "choosePlace": "Kies een map…",
+    "nowhere": "aVIary ziet niet waar deze bestanden horen. Kijk in de uitleg van de mod en kies de map.",
+    "place": {
+      "mods": "modmap",
+      "plugins": "VISE-plugins",
+      "scripts": "VISE-scripts",
+      "game": "map van het spel"
+    },
+    "filesTo_one": "{{count}} bestand naar: {{place}}",
+    "filesTo_other": "{{count}} bestanden naar: {{place}}",
+    "needs": "{{names}} is nodig en komt mee als je het nog niet hebt.",
+    "leftOut_one": "{{count}} bestand wordt niet geplaatst, zoals een leesmij of programma.",
+    "leftOut_other": "{{count}} bestanden worden niet geplaatst, zoals een leesmij of programma.",
+    "section": "Toegevoegd, niet geïnstalleerd",
+    "sectionHelp": "Mods die je zelf toevoegde en die nu niet in dit spel staan.",
+    "fromFile": "Van je pc",
+    "noRelease": "geen versie gevonden die aVIary kan installeren",
+    "followAgain": "Weer volgen",
+    "testVersions": "Testversies aanbieden",
+    "testVersionsOff": "Geen testversies meer",
+    "testVersionsHelp": "Versies die de maker op GitHub als voorlopig aanduidt.",
+    "noMod": "Geen mod gevonden. Klopt de link, en heeft de maker er onder Releases een .zip, .asi, .dll of .luau bij gezet?",
+    "looking": "Bestand bekijken"
   }
 }

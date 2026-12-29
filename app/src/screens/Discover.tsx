@@ -11,6 +11,7 @@ import { FavoriteButton } from '../components/Favorite'
 import { useListedCounts } from '../hooks/favorites'
 import { useFlow } from '../flow/context'
 
+import { LOCAL } from '../addMod'
 import { bySort, type Sort } from '../sort'
 
 const CATEGORIES = ['all', 'gameplay', 'characters', 'vehicles', 'music', 'camera', 'coop', 'menus', 'tools'] as const
@@ -34,6 +35,8 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const { mods, hidden } = useMemo(() => {
     let hidden = 0
     const list = (catalog.data?.mods ?? []).filter((m) => {
+      // Files from this computer are in My mods; there is nothing to discover about them.
+      if (m.source_id === LOCAL) return false
       if (unavailable(modFit(m, buildId)) && !showAll) {
         hidden++
         return false
@@ -67,7 +70,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   if (catalog.isPending) return <Loading label={t('common.loading')} />
   if (catalog.isError) return <ErrorBox error={toUiError(catalog.error)} action={() => void catalog.refetch()} />
 
-  const retry = () => void api.catalog(true).then((c) => qc.setQueryData(keys.catalog, c))
+  const retry = () => void api.catalog(true, true).then((c) => qc.setQueryData(keys.catalog, c))
   const build = buildName(catalog.data, buildId)
   // Featured: the most downloaded checked mod (not a helper) the player does not have yet.
   const featured =
@@ -134,7 +137,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
           onClick={() => {
             setRefreshing(true)
             void api
-              .catalog(true)
+              .catalog(true, true)
               .then((c) => qc.setQueryData(keys.catalog, c))
               .finally(() => setRefreshing(false))
           }}

@@ -4,6 +4,7 @@ import { Link2, ArrowLeft, BookOpen, Download, ExternalLink, History, MessageCir
 import { api, compareVersions, latestVersion, tr } from '../api'
 import { buildName, modFit, modStatus, useCatalog, useInstalled, useRefresh } from '../hooks/data'
 import { useFlow } from '../flow/context'
+import { LOCAL } from '../addMod'
 import { hostLabel, issuesPage, modLink } from '../links'
 import { TrustBadges } from './Discover'
 import { Toggle } from '../components/Toggle'
@@ -62,7 +63,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
   const build = buildName(catalog.data, installed.data?.build_id)
   const fit = modFit(mod, installed.data?.build_id)
   const blocked = fit.fit === 'impossible' ? t('fit.impossibleHelp', { build }) : null
-  const needs = e.requires.map((r) => catalog.data?.mods.find((m) => m.entry.id === r.id)?.entry.name ?? r.id)
+  const needs = e.requires.map((r) => (catalog.data?.mods.find((m) => m.source_id === 'official' && m.entry.id === r.id) ?? catalog.data?.mods.find((m) => m.entry.id === r.id))?.entry.name ?? r.id)
   const extensions = (e.extensions ?? []).flatMap((id) => catalog.data?.mods.find((m) => m.source_id === mod.source_id && m.entry.id === id) ?? [])
   const checked = mod.trust === 'checked' && v?.reviewed
   // Screenshots whose link is dead (a repo taken down or moved) are left out.
@@ -78,7 +79,13 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
         <span className="eyebrow">{e.kind === 'framework' ? t('discover.helper') : e.category[0] ? t(`categories.${e.category[0]}`, { defaultValue: e.category[0] }) : 'Mod'}</span>
         <h1>{e.name}</h1>
         <p className="lead">
-          {tr(e.summary, lang)} <span className="muted">· {t('discover.by', { author: e.author })}</span>
+          {e.author ? (
+            <>
+              {tr(e.summary, lang)} <span className="muted">· {t('discover.by', { author: e.author })}</span>
+            </>
+          ) : (
+            t('addmod.fromFile')
+          )}
         </p>
         <TrustBadges mod={mod} buildId={installed.data?.build_id} build={build} />
         {mod.source_id === 'official' && <CommunityChip modId={e.id} buildId={installed.data?.build_id} build={build} />}
@@ -145,7 +152,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
               {t('discover.update')}
             </button>
           ) : null}
-          <FavoriteButton mod={mod} look="page" />
+          {mod.source_id !== LOCAL && <FavoriteButton mod={mod} look="page" />}
           <StarThere mod={mod} />
           {im && (
             <>
@@ -259,7 +266,7 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
           ) : (
             <div className="trust-state warn">
               <ShieldAlert size={20} />
-              <p>{t('mod.notChecked', { source: mod.source_name })}</p>
+              <p>{mod.source_id === LOCAL ? t('addmod.fileNote') : t('mod.notChecked', { source: mod.source_name })}</p>
             </div>
           )}
           <ul className="facts">
@@ -287,12 +294,14 @@ export function ModPage({ modKey, onBack }: { modKey: string; onBack: () => void
                 <span>{e.license}</span>
               </li>
             )}
-            <PopularityFacts entry={e} modKey={mod.key} />
+            {mod.source_id !== LOCAL && <PopularityFacts entry={e} modKey={mod.key} />}
           </ul>
-          <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={() => void api.openLink(e.homepage)}>
-            {t('mod.viewOnGithub', { host: hostLabel(e.homepage) })}
-            <ExternalLink size={15} />
-          </button>
+          {e.homepage && (
+            <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={() => void api.openLink(e.homepage)}>
+              {t('mod.viewOnGithub', { host: hostLabel(e.homepage) })}
+              <ExternalLink size={15} />
+            </button>
+          )}
           {issues && (
             <button
               type="button"

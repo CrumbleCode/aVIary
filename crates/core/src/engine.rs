@@ -13,7 +13,7 @@ use crate::compat::Fit;
 use crate::config::Install;
 use crate::crypto::sha256_file;
 use crate::error::{Error, Result};
-use crate::guess::{PROXY_NAMES, guess};
+use crate::guess::PROXY_NAMES;
 use crate::library::{self, Item};
 use crate::model::{BuildDef, ModKind, ModVersion, compare_versions, localized};
 use crate::net::{Http, Progress};
@@ -893,7 +893,7 @@ impl Engine {
             && let Some(a) = alts
                 .iter()
                 .find(|a| !a.sha256.is_empty() && a.sha256 == i.meta.asset_sha256)
-            && !guess(&i.meta.entries).uncertain
+            && !i.placing().guess.uncertain
         {
             v.asset = a.clone();
             return Ok(i);
@@ -907,7 +907,7 @@ impl Engine {
             progress,
         )?;
         for alt in alts {
-            if !guess(&item.meta.entries).uncertain {
+            if !item.placing().guess.uncertain {
                 break;
             }
             // The copy in the library is the file that did not fit: make room for the next one.
@@ -2722,7 +2722,7 @@ fn deploy(
         return Ok(m);
     }
     let (rules_used, mut claims): (Vec<_>, Vec<TokenPath>) = if v.install.is_empty() {
-        let g = guess(&item.meta.entries);
+        let g = item.placing().guess;
         if g.uncertain {
             let only_linux = item.meta.entries.iter().any(|e| e.path.ends_with(".so"))
                 && !item.meta.entries.iter().any(|e| {
@@ -3077,8 +3077,9 @@ fn replaced_by(cm: &CatalogMod, state: &InstallState) -> Vec<String> {
 }
 
 /// The key of helper `id` as `requires` holds it for a mod from `source`.
+/// A mod the player added (a repo or a file) names helpers of the official list.
 pub(crate) fn helper_key(source: &str, id: &str) -> String {
-    if source == crate::catalog::OFFICIAL_ID {
+    if source == crate::catalog::OFFICIAL_ID || crate::own::is_own(source) {
         id.to_string()
     } else {
         format!("{source}/{id}")

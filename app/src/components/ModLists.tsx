@@ -5,7 +5,7 @@ import { ArrowRightLeft, Copy, Download, ListPlus, Pencil, Share2, Trash2, Uploa
 import { api, toUiError, type ImportPreview, type InstallList, type SharedSource } from '../api'
 import { Dialog } from './Dialog'
 import { ErrorBox } from './ErrorBox'
-import { keys, useBoot, useModLists, useRefresh } from '../hooks/data'
+import { keys, useBoot, useInstalled, useModLists, useRefresh } from '../hooks/data'
 import { listLink } from '../links'
 import { useFlow } from '../flow/context'
 import { counts, listKeys, missingSources, setTicked, ticked } from '../importPick'
@@ -33,6 +33,7 @@ export function ModLists({
   const flow = useFlow()
   const lists = useModLists()
   const boot = useBoot()
+  const installed = useInstalled()
   const refresh = useRefresh()
   const qc = useQueryClient()
   const [open, setOpen] = useState<Open>({ kind: 'none' })
@@ -42,6 +43,8 @@ export function ModLists({
   const others = (boot.data?.installs.length ?? 0) - 1
   const { active } = lists.data
   const names = lists.data.lists.map((l) => l.name)
+  // Files from this computer can't be shared: nobody else could download them.
+  const own = (lists.data.lists.find((l) => l.name === active)?.mods ?? []).filter((k) => k.startsWith('local/')).map((k) => installed.data?.state.mods[k]?.name ?? k.slice(6))
   const close = () => setOpen({ kind: 'none' })
   const after = () => {
     refresh()
@@ -192,6 +195,7 @@ export function ModLists({
           }
         >
           <p>{t('lists.shareText')}</p>
+          {own.length > 0 && <p className="note">{t('lists.ownLeftOut', { names: own.join(', ') })}</p>}
           <textarea className="search wide code" readOnly rows={4} value={open.code} onFocus={(e) => e.currentTarget.select()} />
           <p className="muted small">{t('lists.shareLinkText')}</p>
           <div className="row">

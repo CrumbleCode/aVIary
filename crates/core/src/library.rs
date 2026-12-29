@@ -32,6 +32,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// Where the files go when nobody wrote rules for them, and the helpers the mod needs.
+    pub fn placing(&self) -> crate::guess::Placing {
+        crate::guess::guess_files(&self.meta.entries, &|p| fs::read(self.file(p)).ok())
+    }
+
     pub fn file(&self, zip_path: &str) -> PathBuf {
         let mut p = self.dir.join("files");
         for seg in zip_path.split('/') {

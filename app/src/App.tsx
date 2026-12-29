@@ -253,7 +253,7 @@ function Shell() {
             <Guides onOpen={(key) => setView({ name: 'mod', key, from: 'guides' })} onDiscover={() => nav('discover')} />
           )}
           {view.name === 'mod' && <ModPage key={view.key} modKey={view.key} onBack={() => nav(view.from)} />}
-          {view.name === 'settings' && <Settings boot={boot} onAddGame={() => setView({ name: 'addgame' })} />}
+          {view.name === 'settings' && <Settings boot={boot} onAddGame={() => setView({ name: 'addgame' })} onAddMod={() => nav('mymods')} />}
         </main>
       </div>
       <Dialog

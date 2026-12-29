@@ -176,7 +176,7 @@ pub fn share(
                         url: url.clone(),
                         public_key: public_key.clone(),
                     },
-                    Some(SourceKind::Github { owner, repo }) => SharedSource::Github {
+                    Some(SourceKind::Github { owner, repo, .. }) => SharedSource::Github {
                         repo: format!("{owner}/{repo}"),
                     },
                     None => return None,
@@ -363,7 +363,7 @@ fn source_id_for(src: &SharedSource, sources: &[SourceConfig]) -> Option<String>
             .map(|s| s.id.clone()),
         SharedSource::Github { repo } => sources
             .iter()
-            .find(|s| matches!(&s.kind, SourceKind::Github { owner, repo: r } if format!("{owner}/{r}").eq_ignore_ascii_case(repo)))
+            .find(|s| matches!(&s.kind, SourceKind::Github { owner, repo: r, .. } if format!("{owner}/{r}").eq_ignore_ascii_case(repo)))
             .map(|s| s.id.clone()),
     }
 }

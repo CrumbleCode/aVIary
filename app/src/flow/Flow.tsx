@@ -117,10 +117,11 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   const withSafety = useCallback((then: () => void) => then(), [])
 
   const install = useCallback(
-    (mod: CatalogMod, version?: string) => {
+    (mod: CatalogMod, version?: string, agreed = false) => {
       const name = mod.entry.name
       const go = () => withSafety(() => void plan())
       const plan = async () => {
+        setProgress(null)
         setStep({ kind: 'busy', label: t('common.loading') })
         let p: InstallPlan
         try {
@@ -233,12 +234,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
           })
         }
         const askUnverified = (disableFirst: string[]) => {
-          const unv = p.warnings.filter((w) => w.kind === 'unverified')
+          const unv = p.warnings.flatMap((w) => (w.kind === 'unverified' && !(agreed && w.key === mod.key) ? [w] : []))
           if (unv.length === 0) return askDeps(disableFirst)
           setStep({
             kind: 'confirm',
             title: t('dialogs.unverifiedTitle'),
-            text: unv.map((w) => t('dialogs.unverifiedText', { mod: w.name, source: w.kind === 'unverified' ? w.source : '' })),
+            text: unv.map((w) =>
+              w.key.startsWith('local/') ? t('dialogs.unverifiedFile', { mod: w.name }) : t('dialogs.unverifiedText', { mod: w.name, source: w.source }),
+            ),
             yes: t('dialogs.unverifiedYes'),
             then: () => askDeps(disableFirst),
           })
