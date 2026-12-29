@@ -1912,6 +1912,7 @@ impl Engine {
             m: &'a InstalledMod,
             f: &'a FileRecord,
             path: PathBuf,
+            meta: Option<std::fs::Metadata>,
             kept: bool,
         }
         let disabled = disabled_files(state);
@@ -1921,20 +1922,39 @@ impl Engine {
             .flat_map(|m| {
                 let dirs = &self.dirs;
                 let disabled = &disabled;
-                m.files.iter().map(move |f| Check {
-                    m,
-                    f,
-                    path: current_copy(dirs, state, roots, m, f, disabled),
-                    kept: m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)),
+                m.files.iter().map(move |f| {
+                    let (path, meta) = resolve_copy(dirs, state, roots, m, f, disabled);
+                    Check {
+                        m,
+                        f,
+                        path,
+                        meta,
+                        kept: m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)),
+                    }
                 })
             })
             .collect();
         let kind = |c: &Check| -> Option<ProblemKind> {
-            if !c.path.exists() {
-                Some(ProblemKind::Missing)
-            } else if c.kept {
-                None
-            } else if crate::crypto::sha256_file_seen(&c.path).ok().as_deref()
+            let fetched;
+            let meta = match c.meta.as_ref() {
+                Some(m) => m,
+                None => match std::fs::metadata(&c.path) {
+                    Ok(m) => {
+                        fetched = m;
+                        &fetched
+                    }
+                    Err(_) => {
+                        forget_missing(&self.dirs, state, roots, c.m, c.f, &c.path);
+                        return Some(ProblemKind::Missing);
+                    }
+                },
+            };
+            if c.kept {
+                return None;
+            }
+            if crate::crypto::sha256_file_seen_meta(&c.path, meta)
+                .ok()
+                .as_deref()
                 != Some(c.f.sha256.as_str())
             {
                 Some(ProblemKind::Changed)
@@ -2463,6 +2483,54 @@ fn disabled_files(state: &InstallState) -> DisabledFiles {
     map
 }
 
+/// Where a mod's own copy of a file is now: the file itself while the mod is on; while the mod is
+/// off, `.off`, or its parked copy when `.off` holds another mod's copy (or is missing and a
+/// parked one exists). Also returns the metadata already read for the chosen path, when it was.
+fn resolve_copy(
+    dirs: &DataDirs,
+    state: &InstallState,
+    roots: &Roots,
+    m: &InstalledMod,
+    f: &FileRecord,
+    disabled: &DisabledFiles,
+) -> (PathBuf, Option<std::fs::Metadata>) {
+    let on = f.path.resolve(roots);
+    if m.enabled {
+        return (on, None);
+    }
+    let off = off_path(&on);
+    let parked = parked_path(dirs, &state.install_id, &m.key, &f.path);
+    if let Ok(meta) = std::fs::metadata(&parked) {
+        return (parked, Some(meta));
+    }
+    let off_meta = std::fs::metadata(&off).ok();
+    if off_meta.is_some() && off_taken_by_other(disabled, m, f, &off) {
+        return (parked, None);
+    }
+    (off, off_meta)
+}
+
+/// Drops cached hashes for a record whose copy is missing. For a disabled mod the resolved copy
+/// may be `.off` or parked, so the other places its file could have been cached under are dropped
+/// too; no files are statted here.
+fn forget_missing(
+    dirs: &DataDirs,
+    state: &InstallState,
+    roots: &Roots,
+    m: &InstalledMod,
+    f: &FileRecord,
+    resolved: &Path,
+) {
+    crate::crypto::forget_hash(resolved);
+    if !m.enabled {
+        let on = f.path.resolve(roots);
+        let parked = parked_path(dirs, &state.install_id, &m.key, &f.path);
+        crate::crypto::forget_hash(&on);
+        crate::crypto::forget_hash(&off_path(&on));
+        crate::crypto::forget_hash(&parked);
+    }
+}
+
 fn current_copy(
     dirs: &DataDirs,
     state: &InstallState,
@@ -2471,17 +2539,7 @@ fn current_copy(
     f: &FileRecord,
     disabled: &DisabledFiles,
 ) -> PathBuf {
-    let on = f.path.resolve(roots);
-    if m.enabled {
-        return on;
-    }
-    let off = off_path(&on);
-    let parked = parked_path(dirs, &state.install_id, &m.key, &f.path);
-    if parked.exists() || (off.exists() && off_taken_by_other(disabled, m, f, &off)) {
-        parked
-    } else {
-        off
-    }
+    resolve_copy(dirs, state, roots, m, f, disabled).0
 }
 
 /// Whether the `.off` file at `off` is another switched-off mod's copy rather than `m`'s.

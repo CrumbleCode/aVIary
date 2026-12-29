@@ -37,11 +37,12 @@ fn seen_hashes() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     SEEN.get_or_init(Default::default)
 }
 
-/// Set when an entry is inserted or changed since the last save; `save_hash_memory` writes only
-/// when it is set. Starts true so the first save always writes the cache file.
+/// Set when an entry is inserted, updated or removed since the last save; `save_hash_memory`
+/// writes only when it is set. Starts false: a fresh process with an unchanged cache writes
+/// nothing.
 fn dirty() -> &'static AtomicBool {
     static DIRTY: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
-    DIRTY.get_or_init(|| AtomicBool::new(true))
+    DIRTY.get_or_init(|| AtomicBool::new(false))
 }
 
 fn stamp(path: &Path) -> Option<(u64, u128)> {
@@ -59,8 +60,27 @@ fn stamp(path: &Path) -> Option<(u64, u128)> {
 /// earlier run kept with [`load_hash_memory`], is not read again. Switching between builds with
 /// gigabytes of mods then takes no time after the first look.
 pub fn sha256_file_seen(path: &Path) -> Result<String> {
+    seen_hash(path, stamp(path))
+}
+
+/// [`sha256_file_seen`] with the metadata already read for `path` by a caller that had to stat the
+/// file to know it is there, so it is not statted a second time.
+pub(crate) fn sha256_file_seen_meta(path: &Path, meta: &std::fs::Metadata) -> Result<String> {
+    let now = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|t| (meta.len(), t.as_nanos()));
+    seen_hash(path, now)
+}
+
+fn seen_hash(path: &Path, now: Option<(u64, u128)>) -> Result<String> {
     let key = path.to_string_lossy().to_lowercase();
-    let now = stamp(path);
+    // A file that cannot be statted (missing or gone) loses its cached entry here rather than by a
+    // full stat sweep of every cached path on save.
+    if now.is_none() {
+        forget_hash(path);
+    }
     if let Some((len, at)) = now
         && let Some((l, a, sha)) = seen_hashes().lock().ok().and_then(|m| m.get(&key).cloned())
         && l == len
@@ -78,6 +98,17 @@ pub fn sha256_file_seen(path: &Path) -> Result<String> {
     Ok(sha)
 }
 
+/// Drops the cached hash for `path`, if present, and marks the cache dirty only when an entry was
+/// actually removed.
+pub(crate) fn forget_hash(path: &Path) {
+    let key = path.to_string_lossy().to_lowercase();
+    if let Ok(mut m) = seen_hashes().lock()
+        && m.remove(&key).is_some()
+    {
+        dirty().store(true, Ordering::Relaxed);
+    }
+}
+
 /// Records the hash aVIary has just verified for the file now at `path` (for example after a
 /// rename), with the file's current size and last change, so the next check does not read it
 /// again. `sha` must be the verified hash of what is at `path` now.
@@ -93,12 +124,18 @@ pub(crate) fn remember_hash(path: &Path, sha: &str) {
 }
 
 /// Reads the hashes an earlier run kept (`file`), so the first health check after starting is quick
-/// too. A missing or damaged file is the same as an empty one.
+/// too. A missing or damaged file is treated as an empty cache; if this process already holds
+/// hashes, they are marked for saving so they still reach the file.
 pub fn load_hash_memory(file: &Path) {
-    let Ok(bytes) = std::fs::read(file) else {
-        return;
-    };
-    let Ok(kept) = serde_json::from_slice::<std::collections::HashMap<String, Seen>>(&bytes) else {
+    let kept = std::fs::read(file).ok().and_then(|bytes| {
+        serde_json::from_slice::<std::collections::HashMap<String, Seen>>(&bytes).ok()
+    });
+    let Some(kept) = kept else {
+        if let Ok(m) = seen_hashes().lock()
+            && !m.is_empty()
+        {
+            dirty().store(true, Ordering::Relaxed);
+        }
         return;
     };
     if let Ok(mut m) = seen_hashes().lock() {
@@ -108,25 +145,21 @@ pub fn load_hash_memory(file: &Path) {
     }
 }
 
-/// Keeps the hashes of this run for the next one; files that are gone are left out.
-/// Does nothing when no hash was inserted or changed since the last save: entries of files removed
-/// since then stay until the next save that has something new to write.
+/// Keeps the hashes of this run for the next one. Writes only when an entry was inserted, updated
+/// or removed in this process; entries of files that are gone are pruned lazily by
+/// `sha256_file_seen`, not by a stat sweep here.
 pub fn save_hash_memory(file: &Path) {
     if !dirty().swap(false, Ordering::Relaxed) {
         return;
     }
-    let kept: std::collections::HashMap<String, Seen> = match seen_hashes().lock() {
-        Ok(m) => m
-            .iter()
-            .filter(|(k, _)| Path::new(k.as_str()).is_file())
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+    let bytes = match seen_hashes().lock() {
+        Ok(m) => serde_json::to_vec(&*m),
         Err(_) => {
             dirty().store(true, Ordering::Relaxed);
             return;
         }
     };
-    if let Ok(bytes) = serde_json::to_vec(&kept) {
+    if let Ok(bytes) = bytes {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

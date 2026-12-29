@@ -1,5 +1,5 @@
-//! Tests for the startup hash cache: save skipping when nothing changed, and warming the cache
-//! when toggling a mod renames its files.
+//! Tests for the startup hash cache: save skipping when nothing changed, lazy pruning of missing
+//! entries, and warming the cache when toggling a mod renames its files.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use aviary_core::catalog::default_builds;
 use aviary_core::config::{Install, Origin};
-use aviary_core::crypto::{save_hash_memory, sha256_file, sha256_file_seen};
-use aviary_core::engine::{Engine, ProcessProbe, Target};
+use aviary_core::crypto::{load_hash_memory, save_hash_memory, sha256_file, sha256_file_seen};
+use aviary_core::engine::{Engine, ProblemKind, ProcessProbe, Target};
 use aviary_core::model::ModKind;
 use aviary_core::net::Net;
 use aviary_core::paths::{DataDirs, RootToken, TokenPath};
@@ -25,8 +25,8 @@ impl ProcessProbe for NoGame {
     }
 }
 
-/// A lowercase temp folder: the hash cache keys paths lowercased and drops entries whose key is
-/// not an existing file, which fails on a case-sensitive filesystem when the path has uppercase.
+/// A lowercase temp folder: the hash cache keys paths lowercased, so keeping the paths lowercase
+/// makes the keys match the paths written on disk even on a case-sensitive filesystem.
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -59,17 +59,20 @@ fn check_hash_memory_save() {
     let tmp = TestDir::new("hash");
     let cache = tmp.0.join("cache").join("file-hashes.json");
 
-    // The first save writes the cache even when nothing has been hashed yet.
+    // Nothing has been hashed in this process: save writes nothing, not even an absent file.
     save_hash_memory(&cache);
-    assert_eq!(fs::read_to_string(&cache).unwrap().trim(), "{}");
+    assert!(!cache.exists(), "a clean start writes nothing");
 
-    // A save with nothing new does not rewrite the file.
+    // A cache file that exists already is not rewritten when nothing has changed.
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, b"{}").unwrap();
     let before = fs::metadata(&cache).unwrap().modified().unwrap();
     std::thread::sleep(Duration::from_millis(30));
     save_hash_memory(&cache);
     assert_eq!(fs::metadata(&cache).unwrap().modified().unwrap(), before);
+    assert_eq!(fs::read_to_string(&cache).unwrap(), "{}");
 
-    // A changed file is hashed again and the next save rewrites the entry.
+    // The first hash insert marks the cache dirty and the next save writes it.
     let f1 = tmp.0.join("one.dll");
     fs::write(&f1, b"first").unwrap();
     let sha1 = sha256_file_seen(&f1).unwrap();
@@ -78,7 +81,11 @@ fn check_hash_memory_save() {
     let json = cache_json(&cache);
     assert_eq!(cached_sha(&json, &key1), Some(sha1.as_str()));
 
+    // A save with nothing new does not rewrite the file; a changed file does.
     let before = fs::metadata(&cache).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    save_hash_memory(&cache);
+    assert_eq!(fs::metadata(&cache).unwrap().modified().unwrap(), before);
     std::thread::sleep(Duration::from_millis(30));
     fs::write(&f1, b"second").unwrap();
     let sha2 = sha256_file_seen(&f1).unwrap();
@@ -91,7 +98,8 @@ fn check_hash_memory_save() {
     let json = cache_json(&cache);
     assert_eq!(cached_sha(&json, &key1), Some(sha2.as_str()));
 
-    // A removed file stays in the cache until the next save that has something new to write.
+    // Saving does not stat cached entries: a removed file stays in the cache even when another
+    // entry makes a save write.
     let f2 = tmp.0.join("two.dll");
     fs::write(&f2, b"keep").unwrap();
     sha256_file_seen(&f2).unwrap();
@@ -101,29 +109,38 @@ fn check_hash_memory_save() {
     assert_eq!(cached_sha(&json, &key2).map(str::len), Some(64));
 
     fs::remove_file(&f2).unwrap();
-    let before = fs::metadata(&cache).unwrap().modified().unwrap();
-    std::thread::sleep(Duration::from_millis(30));
-    save_hash_memory(&cache);
-    assert_eq!(
-        fs::metadata(&cache).unwrap().modified().unwrap(),
-        before,
-        "a clean save leaves the file alone"
-    );
-    let json = cache_json(&cache);
-    assert!(
-        cached_sha(&json, &key2).is_some(),
-        "a clean save leaves the stale entry"
-    );
-
-    // The next dirty save prunes the removed file.
     let f3 = tmp.0.join("three.dll");
     fs::write(&f3, b"new").unwrap();
     sha256_file_seen(&f3).unwrap();
     save_hash_memory(&cache);
     let key3 = f3.to_string_lossy().to_lowercase();
     let json = cache_json(&cache);
+    assert!(
+        cached_sha(&json, &key2).is_some(),
+        "save does not prune entries for missing files"
+    );
+    assert_eq!(cached_sha(&json, &key3).map(str::len), Some(64));
+
+    // Checking the missing path removes its entry lazily and marks the cache dirty; the next save
+    // prunes it.
+    assert!(sha256_file_seen(&f2).is_err());
+    let before = fs::metadata(&cache).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    save_hash_memory(&cache);
+    assert!(
+        fs::metadata(&cache).unwrap().modified().unwrap() > before,
+        "a lazy prune rewrites the cache"
+    );
+    let json = cache_json(&cache);
     assert!(cached_sha(&json, &key2).is_none());
     assert_eq!(cached_sha(&json, &key3).map(str::len), Some(64));
+
+    // An unreadable cache file while hashes are already in memory is marked for a fresh write.
+    let before = fs::metadata(&cache).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    load_hash_memory(&tmp.0.join("missing-cache.json"));
+    save_hash_memory(&cache);
+    assert!(fs::metadata(&cache).unwrap().modified().unwrap() > before);
 }
 
 fn check_toggle_seeding() {
@@ -241,6 +258,30 @@ fn check_toggle_seeding() {
     assert!(
         h.repair.problems.is_empty(),
         "the cache seeded by enable must cover the active copy"
+    );
+
+    // Deleting the installed file makes health report it missing and drop its cache entry, which
+    // the same health call persists.
+    let cache = engine.dirs.cache().join("file-hashes.json");
+    let key = path.to_string_lossy().to_lowercase();
+    let json = cache_json(&cache);
+    assert!(
+        cached_sha(&json, &key).is_some(),
+        "the cache holds the enabled file"
+    );
+    fs::remove_file(&path).unwrap();
+    let h = engine.health(t).unwrap();
+    assert!(
+        h.repair
+            .problems
+            .iter()
+            .any(|p| p.kind == ProblemKind::Missing && p.path == format!("{{mods}}/{rel}")),
+        "the deleted file is reported missing"
+    );
+    let json = cache_json(&cache);
+    assert!(
+        cached_sha(&json, &key).is_none(),
+        "health drops the missing file's cache entry and saves it"
     );
 }
 
