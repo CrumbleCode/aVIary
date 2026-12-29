@@ -19,9 +19,9 @@
 - Older versions of a mod can be installed; a deliberately kept version is not offered for update.
 - Update one mod or all of them. The app updates itself (signed updates).
 - Shows manually placed mod files and lets you turn them on and off.
-- Extra sources: other registries or GitHub repositories, marked as not reviewed.
+- Mods that are not in the list can be added on My mods, from a GitHub link or a file (.zip, .asi, .dll, .luau); other mod lists can be added in Settings. Both are marked as not reviewed.
 - Can read Americas Launcher settings (asks first, read only).
-- English and Dutch.
+- English, Dutch and partly Russian.
 
 ## Safety
 
