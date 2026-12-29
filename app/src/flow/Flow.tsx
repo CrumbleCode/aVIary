@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { listen } from '@tauri-apps/api/event'
-import { api, toUiError, tr, type CatalogMod, type InstallPlan, type Report, type UiError } from '../api'
+import { api, toUiError, tr, type CatalogMod, type Installed, type InstallPlan, type Report, type UiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { bytes } from '../bytes'
 import { ownInstallersFor } from '../ownInstaller'
 import { ErrorBox } from '../components/ErrorBox'
 import { ConflictIcon, Loading, SuccessIcon } from '../components/Visuals'
-import { useBoot, useInstalled, useRefresh } from '../hooks/data'
+import { keys, useBoot, useInstalled, useRefresh } from '../hooks/data'
 
 type Step =
   | { kind: 'idle' }
@@ -19,16 +20,38 @@ type Step =
   | { kind: 'success'; title: string; notes: string[]; howTo: { name: string; text: string }[] }
   | { kind: 'error'; error: UiError; retry?: () => void }
 
-import { FlowCtx } from './context'
+import { FlowCtx, ToggleCtx, foreignToggleKey } from './context'
+import {
+  dependentsOf,
+  optimisticForeign,
+  optimisticToggle,
+  rollbackToggle,
+  toggleKeys,
+  type ToggleInstalled,
+} from './toggles'
 
 export function FlowProvider({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
   const [step, setStep] = useState<Step>({ kind: 'idle' })
   const [progress, setProgress] = useState<number | null>(null)
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
+  const pendingRef = useRef<Set<string>>(new Set())
+  const qc = useQueryClient()
   const boot = useBoot()
   const installed = useInstalled(!!boot.data?.active)
   const refresh = useRefresh()
   const lang = i18n.language
+
+  const markPending = useCallback((add: string[]) => {
+    for (const k of add) pendingRef.current.add(k)
+    setPending(new Set(pendingRef.current))
+  }, [])
+
+  const clearPending = useCallback((done: string[]) => {
+    let changed = false
+    for (const k of done) changed = pendingRef.current.delete(k) || changed
+    if (changed) setPending(new Set(pendingRef.current))
+  }, [])
 
   useEffect(() => {
     const un = listen<[number, number | null]>('download-progress', (e) => {
@@ -270,14 +293,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   // The same rule as the backend: mods that need it, and mods that run on its copy of a helper and
   // have nothing else to run on. Those with the helper itself installed go back to it, so they stay.
   const dependents = useCallback(
-    (key: string, enabledOnly: boolean) => {
-      const mods = installed.data?.state.mods ?? {}
-      return Object.values(mods).filter((m) => {
-        if (m.key === key || (enabledOnly && !m.enabled)) return false
-        if (m.requires.includes(key)) return true
-        return m.host?.key === key && !mods[m.host.helper]
-      })
-    },
+    (key: string, enabledOnly: boolean) => dependentsOf(installed.data?.state.mods ?? {}, key, enabledOnly),
     [installed.data],
   )
 
@@ -285,9 +301,36 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     (key0: string, name0: string, enabled0: boolean) => {
       // Named, so that "Switch VISE off" in ViceHook's question can ask again for VISE.
       const ask = (key: string, name: string, enabled: boolean): void => {
+        // A switch already in flight for this mod: do not send the backend a second one.
+        if (pendingRef.current.has(key)) return
         const go = (cascade: boolean) => {
           void (async () => {
-            const r = await exec(t('common.loading'), () => api.setEnabled(key, enabled, cascade), () => go(cascade))
+            const snapshot: ToggleInstalled | undefined = qc.getQueryData<Installed>(keys.installed)
+            const optimistic = snapshot ? optimisticToggle(snapshot, key, enabled, cascade) : null
+            const pendingKeys = [
+              ...new Set([key, ...(optimistic ? toggleKeys(optimistic.change) : [])]),
+            ]
+            // Any key this cascade would touch is already in flight: leave it to that action.
+            if (pendingKeys.some((k) => pendingRef.current.has(k))) return
+            markPending(pendingKeys)
+            if (optimistic) qc.setQueryData(keys.installed, optimistic.next)
+            let r: Report | undefined
+            try {
+              r = await exec(
+                t('common.loading'),
+                () =>
+                  api.setEnabled(key, enabled, cascade).catch((e) => {
+                    // Put the toggle back before exec's refresh asks the backend for the real state.
+                    if (optimistic) {
+                      qc.setQueryData<Installed>(keys.installed, (cur) => (cur ? rollbackToggle(cur, optimistic.change) : cur))
+                    }
+                    throw e
+                  }),
+                () => go(cascade),
+              )
+            } finally {
+              clearPending(pendingKeys)
+            }
             if (r && movedNotes(r).length) succeed(t('common.done'), r)
             else if (r) close()
           })()
@@ -352,7 +395,30 @@ export function FlowProvider({ children }: { children: ReactNode }) {
       }
       ask(key0, name0, enabled0)
     },
-    [exec, t, close, dependents, withSafety, movedNotes, succeed, installed.data],
+    [exec, t, close, dependents, withSafety, movedNotes, succeed, installed.data, qc, markPending, clearPending],
+  )
+
+  const setForeignEnabled = useCallback(
+    function setForeign(path: string, enabled: boolean) {
+      const pendingKey = foreignToggleKey(path)
+      if (pendingRef.current.has(pendingKey)) return
+      const snapshot: ToggleInstalled | undefined = qc.getQueryData<Installed>(keys.installed)
+      const optimistic = snapshot ? optimisticForeign(snapshot, path, enabled) : null
+      markPending([pendingKey])
+      if (optimistic) qc.setQueryData(keys.installed, optimistic.next)
+      void api
+        .setForeignEnabled(path, enabled)
+        .then(() => refresh())
+        .catch((e) => {
+          if (optimistic) {
+            qc.setQueryData<Installed>(keys.installed, (cur) => (cur ? rollbackToggle(cur, optimistic.change) : cur))
+          }
+          refresh()
+          fail(e, () => setForeign(path, enabled))
+        })
+        .finally(() => clearPending([pendingKey]))
+    },
+    [qc, refresh, fail, markPending, clearPending],
   )
 
   const update = useCallback(
@@ -494,10 +560,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [install, setEnabled, update, restorePrevious, remove, run, ownOffFor],
   )
 
+  const toggles = useMemo(() => ({ pending, setForeignEnabled }), [pending, setForeignEnabled])
+
   return (
     <FlowCtx.Provider value={value}>
-      {children}
-      <FlowDialogs step={step} progress={progress} close={close} />
+      <ToggleCtx.Provider value={toggles}>
+        {children}
+        <FlowDialogs step={step} progress={progress} close={close} />
+      </ToggleCtx.Provider>
     </FlowCtx.Provider>
   )
 }

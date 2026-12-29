@@ -4,7 +4,7 @@
 //! `{ kind, detail }`; the UI turns `kind` into one plain sentence and one button.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -55,6 +55,11 @@ type Res<T> = Result<T, UiError>;
 struct App {
     session: Mutex<Session>,
     catalog: Mutex<Option<Arc<Catalog>>>,
+    /// Serializes full catalog loads so two refreshes never write the cache files at once.
+    catalog_load: Mutex<()>,
+    /// Bumped whenever `catalog` is cleared or replaced, so an in-flight load cannot store a
+    /// stale result over a newer change.
+    catalog_generation: AtomicU64,
     scan_stop: AtomicBool,
     /// aviary:// links the app was opened with and the window has not picked up yet.
     links: Mutex<Vec<String>>,
@@ -192,7 +197,7 @@ async fn americas_import(app: AppState<'_>) -> Res<Boot> {
         let mut s = lock(&app.session);
         s.import_americas()?;
         s.save()?;
-        *lock(&app.catalog) = None;
+        store_catalog(&app, None);
         Ok(boot_info(&s))
     })
     .await
@@ -260,7 +265,7 @@ async fn add_install(app: AppState<'_>, detected: Detected, make_active: bool) -
             s.config.active = Some(id);
         }
         s.save()?;
-        *lock(&app.catalog) = None;
+        store_catalog(&app, None);
         Ok(boot_info(&s))
     })
     .await
@@ -291,20 +296,66 @@ async fn set_active(app: AppState<'_>, id: String) -> Res<Boot> {
         // the player added pick their download by build: load again for those, and only then
         // (reloading means fetching the whole mod list, which made switching builds slow).
         if s.config.sources.iter().any(|x| x.enabled) {
-            *lock(&app.catalog) = None;
+            store_catalog(&app, None);
         }
         Ok(boot_info(&s))
     })
     .await
 }
 
+/// Replaces the cached catalog with `c` (`None` clears it) and bumps the generation, so a load
+/// already running cannot store its result over this change.
+fn store_catalog(app: &App, c: Option<Arc<Catalog>>) {
+    app.catalog_generation.fetch_add(1, Ordering::SeqCst);
+    *lock(&app.catalog) = c;
+}
+
 fn catalog_for(app: &App, refresh: bool) -> Arc<Catalog> {
     if !refresh && let Some(c) = lock(&app.catalog).clone() {
         return c;
     }
-    let c = Arc::new(lock(&app.session).catalog());
-    *lock(&app.catalog) = Some(c.clone());
-    c
+    // Only one full load at a time: concurrent refreshes would otherwise write the same cache
+    // files. The session lock is not held here or across the load, so a toggle never waits for
+    // the network.
+    let _loading = lock(&app.catalog_load);
+    if !refresh && let Some(c) = lock(&app.catalog).clone() {
+        return c;
+    }
+    // A config or own-file change while the load runs bumps the generation and clears the cache.
+    // Such a result must not be stored; load once more with the newer state (bounded), and if the
+    // second attempt also races, return it without caching so the next call reloads.
+    for attempt in 0..2 {
+        // Snapshot what a full load needs under a short session lock and drop the guard before any
+        // network or parse work.
+        let (http, dirs, config, build, generation) = {
+            let s = lock(&app.session);
+            (
+                s.engine.http.clone(),
+                s.dirs.clone(),
+                s.config.clone(),
+                s.config.active_install().map(|i| i.build_id.clone()),
+                app.catalog_generation.load(Ordering::SeqCst),
+            )
+        };
+        let c = Arc::new(aviary_core::catalog::load(
+            http.as_ref(),
+            &dirs,
+            &config,
+            build.as_deref(),
+        ));
+        // Check and store under the catalog lock: invalidation bumps the generation before taking
+        // that lock to clear, so an invalidation is never lost behind a store that started first.
+        let mut slot = lock(&app.catalog);
+        if app.catalog_generation.load(Ordering::SeqCst) == generation {
+            *slot = Some(c.clone());
+            return c;
+        }
+        drop(slot);
+        if attempt == 1 {
+            return c;
+        }
+    }
+    unreachable!("the loop returns on its last attempt")
 }
 
 /// The catalog as far as it is already known: the saved official list, read from the cache
@@ -316,7 +367,11 @@ async fn catalog_cached(app: AppState<'_>) -> Res<Option<Arc<Catalog>>> {
         if let Some(c) = lock(&app.catalog).clone() {
             return Ok(Some(c));
         }
-        let cached = lock(&app.session).catalog_cached().map(Arc::new);
+        let cached = {
+            let dirs = lock(&app.session).dirs.clone();
+            aviary_core::catalog::load_cached(&dirs, Some(&aviary_core::catalog::official_key()))
+                .map(Arc::new)
+        };
         match &cached {
             Some(c) => log::info!(
                 "start: saved catalog of {} mods at {} ms",
@@ -337,7 +392,8 @@ async fn catalog(app: AppState<'_>, refresh: bool, now: Option<bool>) -> Res<Arc
     let c = blocking(move || {
         // The player asked: followed GitHub mods are looked up again too.
         if now == Some(true) {
-            ask_github_again(&lock(&app.session).dirs);
+            let dirs = lock(&app.session).dirs.clone();
+            ask_github_again(&dirs);
         }
         Ok(catalog_for(&app, refresh))
     })
@@ -465,6 +521,7 @@ fn learn_needs(app: &App, key: &str, version: Option<&str>, progress: aviary_cor
     let dirs = lock(&app.session).dirs.clone();
     let mut held = lock(&app.catalog);
     if let Some(c) = held.take() {
+        app.catalog_generation.fetch_add(1, Ordering::SeqCst);
         *held = Some(Arc::new(with_own(Arc::unwrap_or_clone(c), &dirs)));
     }
 }
@@ -1123,7 +1180,7 @@ async fn add_source(
             s.config.sources.push(src);
             s.save()?;
         }
-        *lock(&app.catalog) = None;
+        store_catalog(&app, None);
         Ok(sources_view(&s))
     })
     .await
@@ -1147,7 +1204,7 @@ async fn set_source(
             src.enabled = e;
         }
         s.save()?;
-        *lock(&app.catalog) = None;
+        store_catalog(&app, None);
         Ok(sources_view(&s))
     })
     .await
@@ -1210,7 +1267,7 @@ async fn set_prereleases(app: AppState<'_>, id: String, on: bool) -> Res<Vec<Sou
             }
         }
         s.save()?;
-        *lock(&app.catalog) = None;
+        store_catalog(&app, None);
         Ok(sources_view(&s))
     })
     .await
@@ -1240,7 +1297,7 @@ fn own_changed(app: &App) -> Arc<Catalog> {
     let cat = catalog_for(app, false);
     let dirs = lock(&app.session).dirs.clone();
     let cat = Arc::new(with_own(Arc::unwrap_or_clone(cat), &dirs));
-    *lock(&app.catalog) = Some(cat.clone());
+    store_catalog(app, Some(cat.clone()));
     cat
 }
 
@@ -1581,6 +1638,8 @@ pub fn run() {
     let state = Arc::new(App {
         session: Mutex::new(session),
         catalog: Mutex::new(None),
+        catalog_load: Mutex::new(()),
+        catalog_generation: AtomicU64::new(0),
         scan_stop: AtomicBool::new(false),
         links: Mutex::new(links_in(&std::env::args().collect::<Vec<_>>())),
         extra_stop: Arc::new(AtomicBool::new(false)),
