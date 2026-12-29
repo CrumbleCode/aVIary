@@ -107,6 +107,13 @@ export function Settings({ boot, onAddGame }: { boot: Boot; onAddGame: () => voi
             <option value="">{t('settings.languageSystem')}</option>
             <option value="nl">Nederlands</option>
             <option value="en">English</option>
+            <option value="de">Deutsch</option>
+            <option value="es">Español</option>
+            <option value="fr">Français</option>
+            <option value="pt">Português (Brasil)</option>
+            <option value="pl">Polski</option>
+            <option value="zh">中文</option>
+            <option value="ja">日本語</option>
           </select>
         </label>
         <label>
