@@ -571,7 +571,16 @@ function FlowDialogs({ step, progress, close }: { step: Step; progress: number |
       )
     case 'busy':
       return (
-        <Dialog open required title={step.label} actions={null}>
+        <Dialog
+          open
+          required
+          title={step.label}
+          actions={
+            <button type="button" className="btn-secondary" onClick={() => void api.cancelJob().catch(() => {})}>
+              {t('common.cancel')}
+            </button>
+          }
+        >
           <Loading
             label={
               progress === null
@@ -620,7 +629,7 @@ function FlowDialogs({ step, progress, close }: { step: Step; progress: number |
       return (
         <Dialog
           open
-          title={step.error.kind === 'conflict' ? t('dialogs.conflictTitle') : step.error.kind === 'game_running' ? t('dialogs.gameOpenTitle') : t('errors.other')}
+          title={step.error.kind === 'conflict' ? t('dialogs.conflictTitle') : step.error.kind === 'game_running' ? t('dialogs.gameOpenTitle') : step.error.kind === 'cancelled' ? t('errors.cancelled') : t('errors.other')}
           onClose={close}
           actions={
             <button type="button" className="btn-secondary" onClick={close}>

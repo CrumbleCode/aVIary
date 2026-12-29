@@ -12,7 +12,7 @@ use aviary_core::config::{Install, Origin};
 use aviary_core::crypto::sha256_file;
 use aviary_core::engine::{Action, Engine, PlanWarning, ProblemKind, ProcessProbe, Target};
 use aviary_core::model::*;
-use aviary_core::net::{Net, file_url};
+use aviary_core::net::{Cancel, Net, file_url};
 use aviary_core::paths::DataDirs;
 
 struct FakeProbe(AtomicBool);
@@ -2280,5 +2280,72 @@ fn what_takes_the_place_of_mods_keeps_the_players_choices() {
         w.engine
             .update(t, &w.catalog, "homes-2", None, &noop)
             .is_err()
+    );
+}
+
+#[test]
+fn apply_with_a_cancelled_engine_touches_nothing() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let before = snapshot(&w.builds_dir());
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "camera", None)
+        .unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let engine = Engine::new(
+        w.engine.dirs.clone(),
+        w.engine.http.clone(),
+        w.engine.probe.clone(),
+    )
+    .with_cancel(cancel);
+    let err = engine
+        .apply(t, &w.catalog, &plan.steps, &[], &noop)
+        .unwrap_err();
+    assert_eq!(err.kind(), "cancelled");
+    assert_eq!(
+        snapshot(&w.builds_dir()),
+        before,
+        "the build folder is untouched"
+    );
+}
+
+/// `fix` with a cancel already tripped leaves the build alone, also when there is nothing to
+/// download (the file is in the library) and only placing work remains.
+#[test]
+fn fix_with_a_cancelled_engine_touches_nothing() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let placed = t.roots().mods.join("camera.asi");
+    assert!(placed.is_file());
+    fs::remove_file(&placed).unwrap();
+    let before = snapshot(&w.builds_dir());
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let engine = Engine::new(
+        w.engine.dirs.clone(),
+        w.engine.http.clone(),
+        w.engine.probe.clone(),
+    )
+    .with_cancel(cancel);
+    let err = engine.fix(t, &w.catalog, "camera", &noop).unwrap_err();
+    assert_eq!(err.kind(), "cancelled");
+    assert!(!placed.exists(), "the missing file must not have come back");
+    assert_eq!(
+        snapshot(&w.builds_dir()),
+        before,
+        "the build folder is untouched"
     );
 }

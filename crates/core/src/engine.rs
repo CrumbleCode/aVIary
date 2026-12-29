@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::guess::PROXY_NAMES;
 use crate::library::{self, Item};
 use crate::model::{BuildDef, ModKind, ModVersion, compare_versions, localized};
-use crate::net::{Http, Progress};
+use crate::net::{Cancel, Http, Progress};
 use crate::paths::{DataDirs, RootToken, Roots, TokenPath};
 use crate::rules::{self, Placement};
 use crate::state::{
@@ -58,6 +58,8 @@ pub struct Engine {
     pub dirs: DataDirs,
     pub http: Arc<dyn Http>,
     pub probe: Arc<dyn ProcessProbe>,
+    /// Set to stop a running download/apply: checked before it starts and between chunks.
+    cancel: Cancel,
 }
 
 /// The build an operation works on.
@@ -303,7 +305,18 @@ fn aggregate_progress(done_by_slot: &[u64], totals_by_slot: &[u64]) -> Option<(u
 
 impl Engine {
     pub fn new(dirs: DataDirs, http: Arc<dyn Http>, probe: Arc<dyn ProcessProbe>) -> Self {
-        Self { dirs, http, probe }
+        Self {
+            dirs,
+            http,
+            probe,
+            cancel: Cancel::new(),
+        }
+    }
+
+    /// Runs this engine with a cancel signal the UI can trip (`cancel_job`).
+    pub fn with_cancel(mut self, cancel: Cancel) -> Self {
+        self.cancel = cancel;
+        self
     }
 
     pub fn state(&self, t: Target) -> Result<InstallState> {
@@ -896,6 +909,7 @@ impl Engine {
                 version,
                 &v.asset,
                 progress,
+                &self.cancel,
             );
         }
         // One of the other files was used before: its copy is still in the library.
@@ -915,6 +929,7 @@ impl Engine {
             version,
             &v.asset,
             progress,
+            &self.cancel,
         )?;
         for alt in alts {
             if !item.placing().guess.uncertain {
@@ -922,7 +937,15 @@ impl Engine {
             }
             // The copy in the library is the file that did not fit: make room for the next one.
             crate::archive::remove_tree(&library::version_dir(&self.dirs, key, version))?;
-            item = library::ensure(self.http.as_ref(), &self.dirs, key, version, &alt, progress)?;
+            item = library::ensure(
+                self.http.as_ref(),
+                &self.dirs,
+                key,
+                version,
+                &alt,
+                progress,
+                &self.cancel,
+            )?;
             v.asset = alt;
         }
         Ok(item)
@@ -939,6 +962,7 @@ impl Engine {
         progress: Progress,
     ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
+        self.cancel.check()?;
         // A large download that will not fit stops here, not halfway through unpacking.
         let bytes = self.download_bytes(catalog, steps);
         if bytes > crate::archive::LARGE_DOWNLOAD_BYTES
@@ -1019,6 +1043,7 @@ impl Engine {
                 Err(e) => return Err(e),
             }
         }
+        self.cancel.check()?;
 
         let mut report = Report {
             extensions_failed: failed.iter().map(|s| s.name.clone()).collect(),
@@ -2056,6 +2081,7 @@ impl Engine {
         progress: Progress,
     ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
+        self.cancel.check()?;
         let m = state
             .mods
             .get(key)
@@ -2078,10 +2104,12 @@ impl Engine {
                     &m.version,
                     &v.asset,
                     progress,
+                    &self.cancel,
                 )?
             }
         };
         let mut report = Report::default();
+        self.cancel.check()?;
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "fix")?;
         let mut updated = m.clone();
         for f in updated.files.iter_mut() {

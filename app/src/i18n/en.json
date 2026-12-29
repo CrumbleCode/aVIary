@@ -368,7 +368,8 @@
     "other": "Something went wrong.",
     "sources": "Some mod sources could not be loaded.",
     "not_a_mod": "There is no mod in here that aVIary can place. Choose a .zip, .asi, .dll or .luau. Unpack a .rar or .7z first.",
-    "github_limit": "GitHub is not taking more questions for now. Try again within an hour."
+    "github_limit": "GitHub is not taking more questions for now. Try again within an hour.",
+    "cancelled": "Cancelled."
   },
   "appUpdate": {
     "title": "aVIary {{version}} is here",

@@ -11,7 +11,7 @@ use crate::archive::{self, Entry, MAX_ARCHIVE_BYTES, remove_tree};
 use crate::crypto::sha256_file;
 use crate::error::{Error, IoContext, Result};
 use crate::model::Asset;
-use crate::net::{Http, Progress};
+use crate::net::{Cancel, Http, Progress};
 use crate::paths::DataDirs;
 
 /// What is stored next to an extracted version.
@@ -91,6 +91,7 @@ pub fn ensure(
     version: &str,
     asset: &Asset,
     progress: Progress,
+    cancel: &Cancel,
 ) -> Result<Item> {
     if let Some(item) = get(dirs, key, version)
         && (asset.sha256.is_empty() || item.meta.asset_sha256 == asset.sha256)
@@ -115,7 +116,7 @@ pub fn ensure(
     let mut tried_fresh = false;
     let actual = loop {
         let resumed = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
-        download_with_fallback(http, &asset.url, &part, max, progress)?;
+        download_with_fallback(http, &asset.url, &part, max, progress, cancel)?;
         let actual_size = fs::metadata(&part)
             .ctx(|| part.display().to_string())?
             .len();
@@ -192,20 +193,22 @@ fn download_with_fallback(
     dest: &Path,
     max: u64,
     progress: Progress,
+    cancel: &Cancel,
 ) -> Result<()> {
-    match http.download(url, &[], dest, max, progress) {
+    match http.download_cancellable(url, &[], dest, max, progress, cancel) {
         Ok(()) => Ok(()),
         Err(Error::Network(first)) => {
             let Some(api) = github_api_asset_url(http, url) else {
                 return Err(Error::Network(first));
             };
             tracing::warn!("direct download failed ({first}); trying the GitHub API");
-            http.download(
+            http.download_cancellable(
                 &api,
                 &[("Accept", "application/octet-stream")],
                 dest,
                 max,
                 progress,
+                cancel,
             )
         }
         Err(e) => Err(e),
@@ -402,7 +405,7 @@ mod tests {
             body: zip.clone(),
             calls: AtomicUsize::new(0),
         };
-        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop) {
+        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()) {
             Ok(_) => panic!("a cut-off download must fail"),
             Err(e) => e,
         };
@@ -414,7 +417,7 @@ mod tests {
             "the part of the first try was thrown away"
         );
 
-        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()).unwrap();
         assert!(item.file("a.asi").is_file());
         assert_eq!(http.calls.load(Ordering::SeqCst), 2);
         assert!(!part.exists());
@@ -433,7 +436,7 @@ mod tests {
             body: zip.clone(),
             calls: AtomicUsize::new(0),
         };
-        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()).unwrap();
         assert!(item.file("a.asi").is_file());
         assert_eq!(
             http.calls.load(Ordering::SeqCst),

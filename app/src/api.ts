@@ -425,6 +425,7 @@ export const api = {
   extraPlan: (key: string, id: string) => invoke<ExtraPlan>('extra_plan', { key, id }),
   installExtra: (key: string, id: string) => invoke<void>('install_extra', { key, id }),
   cancelExtra: () => invoke<void>('cancel_extra'),
+  cancelJob: () => invoke<null>('cancel_job'),
   removeExtra: (key: string, id: string) => invoke<void>('remove_extra', { key, id }),
   setForeignEnabled: (path: string, enabled: boolean) => invoke<void>('set_foreign_enabled', { path, enabled }),
   safeMode: (on: boolean) => invoke<void>('safe_mode', { on }),

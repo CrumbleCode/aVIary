@@ -17,6 +17,7 @@ use aviary_core::detect::{self, Detected};
 use aviary_core::engine::{Engine, InstallPlan, PlannedMod, Report, Target};
 use aviary_core::favorites::{Favorite, Favorites};
 use aviary_core::guess::Place;
+use aviary_core::net::Cancel;
 use aviary_core::own::{self, FileLook, LOCAL_ID};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,12 @@ struct App {
     extra_stop: Arc<AtomicBool>,
     /// An extra is being set up (one at a time).
     extra_busy: AtomicBool,
+    /// The cancel token of the running apply/update/fix (one at a time), so `cancel_job` can stop it.
+    job_cancel: Mutex<Option<Cancel>>,
+    /// One job that changes the build or its install state at a time. The session lock is no longer
+    /// held while a job downloads, so this keeps placing files and saving the state apart from
+    /// commands like switching a mod on or off, uninstall and refresh. `cancel_job` does not need it.
+    job_lock: Mutex<()>,
     /// Comments and votes; `None` in a version without them.
     community: Option<Community>,
     favorites: Favorites,
@@ -103,6 +110,27 @@ where
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Holds the running job's cancel token in `App::job_cancel` for as long as the job runs and
+/// clears it when the job ends, also when it unwinds. Taken inside `job_lock`, so a second job
+/// that waits for the lock cannot overwrite the token of the one still running, and a finished
+/// job cannot clear the token of the next one.
+struct JobToken<'a> {
+    app: &'a App,
+}
+
+impl<'a> JobToken<'a> {
+    fn set(app: &'a App, cancel: &Cancel) -> Self {
+        *lock(&app.job_cancel) = Some(cancel.clone());
+        JobToken { app }
+    }
+}
+
+impl Drop for JobToken<'_> {
+    fn drop(&mut self) {
+        *lock(&self.app.job_cancel) = None;
+    }
 }
 
 #[derive(Serialize)]
@@ -488,13 +516,31 @@ async fn apply(
     disable_first: Vec<String>,
 ) -> Res<Report> {
     let app = app.inner().clone();
+    let app2 = app.clone();
+    let cancel = Cancel::new();
     blocking(move || {
-        let cat = catalog_for(&app, false);
-        let s = lock(&app.session);
-        let builds = cat.builds.clone();
-        let t = s.target(&builds, None)?;
+        let _job = lock(&app2.job_lock);
+        let _token = JobToken::set(&app2, &cancel);
+        let cat = catalog_for(&app2, false);
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app2.session);
+            let builds = cat.builds.clone();
+            let t = s.target(&builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let engine = Engine::new(dirs, http, probe).with_cancel(cancel);
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
         let progress = progress_emitter(handle);
-        Ok(s.engine.apply(t, &cat, &steps, &disable_first, &progress)?)
+        Ok(engine.apply(t, &cat, &steps, &disable_first, &progress)?)
     })
     .await
 }
@@ -509,6 +555,7 @@ async fn set_enabled(
 ) -> Res<Report> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
@@ -526,14 +573,31 @@ async fn update_mod(
     version: Option<String>,
 ) -> Res<Report> {
     let app = app.inner().clone();
+    let app2 = app.clone();
+    let cancel = Cancel::new();
     blocking(move || {
-        let cat = catalog_for(&app, false);
-        let s = lock(&app.session);
-        let builds = cat.builds.clone();
-        let t = s.target(&builds, None)?;
+        let _job = lock(&app2.job_lock);
+        let _token = JobToken::set(&app2, &cancel);
+        let cat = catalog_for(&app2, false);
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app2.session);
+            let builds = cat.builds.clone();
+            let t = s.target(&builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let engine = Engine::new(dirs, http, probe).with_cancel(cancel);
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
         let progress = progress_emitter(handle);
-        Ok(s.engine
-            .update(t, &cat, &key, version.as_deref(), &progress)?)
+        Ok(engine.update(t, &cat, &key, version.as_deref(), &progress)?)
     })
     .await
 }
@@ -574,6 +638,7 @@ async fn prefetch_mod(app: AppState<'_>, key: String) -> Res<()> {
 async fn refresh_installed(handle: AppHandle, app: AppState<'_>) -> Res<Report> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let cat = catalog_for(&app, false);
         let s = lock(&app.session);
         let builds = cat.builds.clone();
@@ -601,6 +666,7 @@ async fn previous_version(app: AppState<'_>, key: String) -> Res<Option<String>>
 async fn uninstall(app: AppState<'_>, key: String, cascade: bool) -> Res<Report> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
@@ -660,7 +726,11 @@ async fn delete_list(app: AppState<'_>, name: String) -> Res<ListsView> {
 #[tauri::command]
 async fn switch_list(app: AppState<'_>, name: String) -> Res<Report> {
     let app = app.inner().clone();
-    blocking(move || with_target(&app, |s, t| s.engine.switch_list(t, &name))).await
+    blocking(move || {
+        let _job = lock(&app.job_lock);
+        with_target(&app, |s, t| s.engine.switch_list(t, &name))
+    })
+    .await
 }
 
 /// A list to share: one line of text, and the short code for a link.
@@ -847,6 +917,7 @@ async fn install_extra(handle: AppHandle, app: AppState<'_>, key: String, id: St
     app.extra_stop.store(false, Ordering::SeqCst);
     let app2 = app.clone();
     let r = blocking(move || {
+        let _job = lock(&app2.job_lock);
         let cat = catalog_for(&app2, false);
         let (engine, install) = {
             let s = lock(&app2.session);
@@ -893,6 +964,7 @@ fn cancel_extra(app: AppState<'_>) {
 async fn remove_extra(app: AppState<'_>, key: String, id: String) -> Res<()> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
@@ -920,6 +992,7 @@ fn spawn(p: &aviary_core::engine::RunProgram) -> Res<std::process::Child> {
 async fn set_foreign_enabled(app: AppState<'_>, path: String, enabled: bool) -> Res<()> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
@@ -932,6 +1005,7 @@ async fn set_foreign_enabled(app: AppState<'_>, path: String, enabled: bool) -> 
 async fn safe_mode(app: AppState<'_>, on: bool) -> Res<()> {
     let app = app.inner().clone();
     blocking(move || {
+        let _job = lock(&app.job_lock);
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
@@ -948,15 +1022,42 @@ async fn safe_mode(app: AppState<'_>, on: bool) -> Res<()> {
 #[tauri::command]
 async fn fix(handle: AppHandle, app: AppState<'_>, key: String) -> Res<Report> {
     let app = app.inner().clone();
+    let app2 = app.clone();
+    let cancel = Cancel::new();
     blocking(move || {
-        let cat = catalog_for(&app, false);
-        let s = lock(&app.session);
-        let builds = cat.builds.clone();
-        let t = s.target(&builds, None)?;
+        let _job = lock(&app2.job_lock);
+        let _token = JobToken::set(&app2, &cancel);
+        let cat = catalog_for(&app2, false);
+        let (dirs, http, probe, install, build) = {
+            let s = lock(&app2.session);
+            let builds = cat.builds.clone();
+            let t = s.target(&builds, None)?;
+            (
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+                t.install.clone(),
+                t.build.clone(),
+            )
+        };
+        let engine = Engine::new(dirs, http, probe).with_cancel(cancel);
+        let t = Target {
+            install: &install,
+            build: &build,
+        };
         let progress = progress_emitter(handle);
-        Ok(s.engine.fix(t, &cat, &key, &progress)?)
+        Ok(engine.fix(t, &cat, &key, &progress)?)
     })
     .await
+}
+
+/// Stop the running download/apply/update/fix (if any) at its next check.
+#[tauri::command]
+async fn cancel_job(app: AppState<'_>) -> Res<()> {
+    if let Some(cancel) = lock(&app.job_cancel).as_ref() {
+        cancel.cancel();
+    }
+    Ok(())
 }
 
 /// Starts the game: the build's own launcher, or Americas Launcher for a build it set up. `false` when
@@ -1585,6 +1686,8 @@ pub fn run() {
         links: Mutex::new(links_in(&std::env::args().collect::<Vec<_>>())),
         extra_stop: Arc::new(AtomicBool::new(false)),
         extra_busy: AtomicBool::new(false),
+        job_cancel: Mutex::new(None),
+        job_lock: Mutex::new(()),
         community,
         favorites,
     });
@@ -1677,6 +1780,7 @@ pub fn run() {
             install_extra,
             cancel_extra,
             remove_extra,
+            cancel_job,
             set_foreign_enabled,
             safe_mode,
             fix,
