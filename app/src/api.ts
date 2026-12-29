@@ -386,7 +386,7 @@ export const api = {
     invoke<Report>('set_enabled', { key, enabled, cascade, disableFirst }),
   updateMod: (key: string, version?: string) => invoke<Report>('update_mod', { key, version: version ?? null }),
   /** Fetches the next update's files into the library while another one is being placed. */
-  prefetchMod: (key: string) => invoke<null>('prefetch_mod', { key }),
+  prefetchMod: (key: string, version?: string) => invoke<null>('prefetch_mod', { key, version: version ?? null }),
   refreshInstalled: () => invoke<Report>('refresh_installed'),
   previousVersion: (key: string) => invoke<string | null>('previous_version', { key }),
   uninstall: (key: string, cascade = false) => invoke<Report>('uninstall', { key, cascade }),

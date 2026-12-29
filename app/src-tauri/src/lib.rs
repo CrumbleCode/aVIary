@@ -606,7 +606,7 @@ async fn update_mod(
 /// "Update all" calls this for the next mod while the current one is being placed. The session
 /// lock is only taken to copy what the engine needs, not held while downloading.
 #[tauri::command]
-async fn prefetch_mod(app: AppState<'_>, key: String) -> Res<()> {
+async fn prefetch_mod(app: AppState<'_>, key: String, version: Option<String>) -> Res<()> {
     let app = app.inner().clone();
     blocking(move || {
         let cat = catalog_for(&app, false);
@@ -628,7 +628,7 @@ async fn prefetch_mod(app: AppState<'_>, key: String) -> Res<()> {
             build: &build,
         };
         let progress = |_: u64, _: Option<u64>| {};
-        Ok(engine.prefetch(t, &cat, &key, None, &progress)?)
+        Ok(engine.prefetch(t, &cat, &key, version.as_deref(), &progress)?)
     })
     .await
 }
