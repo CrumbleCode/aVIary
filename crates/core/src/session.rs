@@ -380,7 +380,7 @@ impl Session {
             self.config.active = Some(p);
         }
         if self.config.language.is_none()
-            && let Some(l) = imp.language.filter(|l| l == "nl" || l == "en")
+            && let Some(l) = imp.language.filter(|l| l == "nl" || l == "en" || l == "ru")
         {
             self.config.language = Some(l);
         }
