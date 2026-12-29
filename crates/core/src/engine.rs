@@ -1914,15 +1914,17 @@ impl Engine {
             path: PathBuf,
             kept: bool,
         }
+        let disabled = disabled_files(state);
         let checks: Vec<Check> = state
             .mods
             .values()
             .flat_map(|m| {
                 let dirs = &self.dirs;
+                let disabled = &disabled;
                 m.files.iter().map(move |f| Check {
                     m,
                     f,
-                    path: current_copy(dirs, state, roots, m, f),
+                    path: current_copy(dirs, state, roots, m, f, disabled),
                     kept: m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)),
                 })
             })
@@ -2028,8 +2030,9 @@ impl Engine {
         let mut report = Report::default();
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "fix")?;
         let mut updated = m.clone();
+        let disabled = disabled_files(&state);
         for f in updated.files.iter_mut() {
-            let p = current_copy(&self.dirs, &state, &roots, &m, f);
+            let p = current_copy(&self.dirs, &state, &roots, &m, f, &disabled);
             if p.exists() {
                 continue;
             }
@@ -2444,12 +2447,29 @@ fn check_enable_conflicts(state: &InstallState, m: &InstalledMod) -> Result<()> 
 
 /// Where a mod's own copy of a file is now: the name itself while the mod is on; while it is off,
 /// `.off`, or its parked copy when `.off` holds another mod's copy (or is missing and a parked one exists).
+/// For each lowercased token path, the keys of the disabled mods that have a file there.
+type DisabledFiles = HashMap<String, Vec<String>>;
+
+fn disabled_files(state: &InstallState) -> DisabledFiles {
+    let mut map: DisabledFiles = HashMap::new();
+    for m in state.mods.values().filter(|m| !m.enabled) {
+        for f in &m.files {
+            let owners = map.entry(lower(&f.path)).or_default();
+            if !owners.iter().any(|k| k == &m.key) {
+                owners.push(m.key.clone());
+            }
+        }
+    }
+    map
+}
+
 fn current_copy(
     dirs: &DataDirs,
     state: &InstallState,
     roots: &Roots,
     m: &InstalledMod,
     f: &FileRecord,
+    disabled: &DisabledFiles,
 ) -> PathBuf {
     let on = f.path.resolve(roots);
     if m.enabled {
@@ -2457,7 +2477,7 @@ fn current_copy(
     }
     let off = off_path(&on);
     let parked = parked_path(dirs, &state.install_id, &m.key, &f.path);
-    if parked.exists() || (off.exists() && off_taken_by_other(state, m, f, &off)) {
+    if parked.exists() || (off.exists() && off_taken_by_other(disabled, m, f, &off)) {
         parked
     } else {
         off
@@ -2465,15 +2485,16 @@ fn current_copy(
 }
 
 /// Whether the `.off` file at `off` is another switched-off mod's copy rather than `m`'s.
-fn off_taken_by_other(state: &InstallState, m: &InstalledMod, f: &FileRecord, off: &Path) -> bool {
-    let others: Vec<&FileRecord> = state
-        .mods
-        .values()
-        .filter(|o| o.key != m.key && !o.enabled)
-        .flat_map(|o| o.files.iter())
-        .filter(|g| lower(&g.path) == lower(&f.path))
-        .collect();
-    if others.is_empty() {
+fn off_taken_by_other(
+    disabled: &DisabledFiles,
+    m: &InstalledMod,
+    f: &FileRecord,
+    off: &Path,
+) -> bool {
+    let taken = disabled
+        .get(&lower(&f.path))
+        .is_some_and(|owners| owners.iter().any(|k| k != &m.key));
+    if !taken {
         return false;
     }
     let sha = sha256_file(off).ok();
@@ -2517,6 +2538,7 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
                 continue;
             }
             tx.mv(&from, &on)?;
+            seed_toggled(&on, f, keep);
         } else {
             if !on.exists() {
                 if !off.exists() && !parked.exists() {
@@ -2530,6 +2552,7 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
                 continue;
             }
             tx.mv(&on, &to)?;
+            seed_toggled(&to, f, keep);
         }
     }
     if enable {
@@ -2538,6 +2561,15 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
     m.enabled = enable;
     m.off_for = None;
     Ok(skipped)
+}
+
+/// Warms the hash cache for a file `toggle` just moved to `dest`. Only when `!keep` did `ours`
+/// hash the source and compare it with the record, so the recorded sha is known to match what is
+/// at `dest`; with `keep_on_update` the content may differ and seeding would hide that.
+fn seed_toggled(dest: &Path, f: &FileRecord, keep: bool) {
+    if !keep && !f.sha256.is_empty() {
+        crate::crypto::remember_hash(dest, &f.sha256);
+    }
 }
 
 /// Removes a mod's files (into the trash), except `keep`. Files whose hash changed go to backups.
@@ -3186,12 +3218,13 @@ fn relocate(
     }
     let mut files = vec![];
     let mut moved = vec![];
+    let disabled = disabled_files(state);
     for f in &m.files {
         let Some(np) = map(&f.path) else {
             files.push(f.clone());
             continue;
         };
-        let src = current_copy(dirs, state, roots, &m, f);
+        let src = current_copy(dirs, state, roots, &m, f, &disabled);
         let on = np.resolve(roots);
         let dst = if m.enabled {
             on.clone()
@@ -3414,4 +3447,185 @@ fn settle_once(
     }
     remove_empty_dirs(tx, state, roots)?;
     Ok(back_on)
+}
+
+#[cfg(test)]
+mod startup_perf_tests {
+    use super::*;
+    use std::fs;
+
+    fn rec(rel: &str, sha: &str) -> FileRecord {
+        FileRecord {
+            path: TokenPath {
+                root: RootToken::Mods,
+                rel: rel.into(),
+            },
+            from: String::new(),
+            sha256: sha.into(),
+            size: 1,
+        }
+    }
+
+    fn mod_with(key: &str, enabled: bool, files: Vec<FileRecord>) -> InstalledMod {
+        InstalledMod {
+            key: key.into(),
+            id: key.into(),
+            name: key.into(),
+            source: "test".into(),
+            version: "1.0.0".into(),
+            enabled,
+            kind: ModKind::Mod,
+            files,
+            claims: vec![],
+            requires: vec![],
+            extensions: vec![],
+            keep_on_update: vec![],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            how_to_use: BTreeMap::new(),
+            programs: vec![],
+            installer: None,
+            ini: vec![],
+            extras: vec![],
+            provides: vec![],
+            host: None,
+            off_for: None,
+            off_with: None,
+            spec: None,
+        }
+    }
+
+    /// The old full-state scan, kept as the reference for `off_taken_by_other`.
+    fn off_taken_old(state: &InstallState, m: &InstalledMod, f: &FileRecord, off: &Path) -> bool {
+        let others: Vec<&FileRecord> = state
+            .mods
+            .values()
+            .filter(|o| o.key != m.key && !o.enabled)
+            .flat_map(|o| o.files.iter())
+            .filter(|g| lower(&g.path) == lower(&f.path))
+            .collect();
+        if others.is_empty() {
+            return false;
+        }
+        let sha = sha256_file(off).ok();
+        sha.as_deref() != Some(f.sha256.as_str())
+    }
+
+    fn current_copy_old(
+        dirs: &DataDirs,
+        state: &InstallState,
+        roots: &Roots,
+        m: &InstalledMod,
+        f: &FileRecord,
+    ) -> PathBuf {
+        let on = f.path.resolve(roots);
+        if m.enabled {
+            return on;
+        }
+        let off = off_path(&on);
+        let parked = parked_path(dirs, &state.install_id, &m.key, &f.path);
+        if parked.exists() || (off.exists() && off_taken_old(state, m, f, &off)) {
+            parked
+        } else {
+            off
+        }
+    }
+
+    fn assert_same(dirs: &DataDirs, state: &InstallState, roots: &Roots) {
+        let index = disabled_files(state);
+        for m in state.mods.values() {
+            for f in &m.files {
+                assert_eq!(
+                    current_copy(dirs, state, roots, m, f, &index),
+                    current_copy_old(dirs, state, roots, m, f),
+                    "mod {} file {}",
+                    m.key,
+                    f.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conflict_index_matches_the_full_scan_for_parked_and_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            exe: tmp.path().join("exe"),
+            root: tmp.path().join("exe"),
+            mods: tmp.path().join("exe").join("mods"),
+        };
+        fs::create_dir_all(roots.mods.join("shared")).unwrap();
+        let dirs = DataDirs::new(tmp.path().join("home"));
+        let install_id = "inst";
+
+        let sha_a = crate::crypto::sha256_bytes(b"copy a");
+        let sha_b = crate::crypto::sha256_bytes(b"copy b");
+        let f_a = rec("shared/X.dll", &sha_a);
+        let f_b = rec("shared/x.dll", &sha_b);
+        let a = mod_with("a", false, vec![f_a.clone()]);
+        let off_a = off_path(&f_a.path.resolve(&roots));
+        let on_a = f_a.path.resolve(&roots);
+        let parked_a = parked_path(&dirs, install_id, "a", &f_a.path);
+
+        let mut state = InstallState::new(install_id);
+        state.mods.insert("a".into(), a.clone());
+
+        // Only disabled mod a owns the path: `.off` is a's own copy even with a different hash.
+        fs::write(&off_a, b"copy b").unwrap();
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a, &f_a, &disabled_files(&state)),
+            off_a
+        );
+        assert_same(&dirs, &state, &roots);
+
+        // Another disabled mod owns the same lowercased path, and `.off` has a's hash: a keeps it.
+        state
+            .mods
+            .insert("b".into(), mod_with("b", false, vec![f_b.clone()]));
+        fs::write(&off_a, b"copy a").unwrap();
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a, &f_a, &disabled_files(&state)),
+            off_a
+        );
+        assert_same(&dirs, &state, &roots);
+
+        // Another disabled mod owns the path and `.off` is a different hash: taken by the other.
+        fs::write(&off_a, b"copy b").unwrap();
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a, &f_a, &disabled_files(&state)),
+            parked_a
+        );
+        assert_same(&dirs, &state, &roots);
+
+        // The other mod being on does not take the `.off` copy.
+        state
+            .mods
+            .insert("b".into(), mod_with("b", true, vec![f_b.clone()]));
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a, &f_a, &disabled_files(&state)),
+            off_a
+        );
+        assert_same(&dirs, &state, &roots);
+
+        // A parked copy wins regardless of the hash.
+        state
+            .mods
+            .insert("b".into(), mod_with("b", false, vec![f_b.clone()]));
+        fs::create_dir_all(parked_a.parent().unwrap()).unwrap();
+        fs::write(&parked_a, b"parked").unwrap();
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a, &f_a, &disabled_files(&state)),
+            parked_a
+        );
+        assert_same(&dirs, &state, &roots);
+        fs::remove_file(&parked_a).unwrap();
+
+        // An enabled mod resolves to its active path.
+        let a_on = mod_with("a", true, vec![f_a.clone()]);
+        state.mods.insert("a".into(), a_on.clone());
+        assert_eq!(
+            current_copy(&dirs, &state, &roots, &a_on, &f_a, &disabled_files(&state)),
+            on_a
+        );
+        assert_same(&dirs, &state, &roots);
+    }
 }

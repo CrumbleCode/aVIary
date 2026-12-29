@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -36,6 +37,13 @@ fn seen_hashes() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     SEEN.get_or_init(Default::default)
 }
 
+/// Set when an entry is inserted or changed since the last save; `save_hash_memory` writes only
+/// when it is set. Starts true so the first save always writes the cache file.
+fn dirty() -> &'static AtomicBool {
+    static DIRTY: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
+    DIRTY.get_or_init(|| AtomicBool::new(true))
+}
+
 fn stamp(path: &Path) -> Option<(u64, u128)> {
     let m = std::fs::metadata(path).ok()?;
     let t = m
@@ -65,8 +73,23 @@ pub fn sha256_file_seen(path: &Path) -> Result<String> {
         && let Ok(mut m) = seen_hashes().lock()
     {
         m.insert(key, (len, at, sha.clone()));
+        dirty().store(true, Ordering::Relaxed);
     }
     Ok(sha)
+}
+
+/// Records the hash aVIary has just verified for the file now at `path` (for example after a
+/// rename), with the file's current size and last change, so the next check does not read it
+/// again. `sha` must be the verified hash of what is at `path` now.
+pub(crate) fn remember_hash(path: &Path, sha: &str) {
+    let Some((len, at)) = stamp(path) else {
+        return;
+    };
+    let key = path.to_string_lossy().to_lowercase();
+    if let Ok(mut m) = seen_hashes().lock() {
+        m.insert(key, (len, at, sha.to_owned()));
+        dirty().store(true, Ordering::Relaxed);
+    }
 }
 
 /// Reads the hashes an earlier run kept (`file`), so the first health check after starting is quick
@@ -86,24 +109,34 @@ pub fn load_hash_memory(file: &Path) {
 }
 
 /// Keeps the hashes of this run for the next one; files that are gone are left out.
+/// Does nothing when no hash was inserted or changed since the last save: entries of files removed
+/// since then stay until the next save that has something new to write.
 pub fn save_hash_memory(file: &Path) {
+    if !dirty().swap(false, Ordering::Relaxed) {
+        return;
+    }
     let kept: std::collections::HashMap<String, Seen> = match seen_hashes().lock() {
         Ok(m) => m
             .iter()
             .filter(|(k, _)| Path::new(k.as_str()).is_file())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
-        Err(_) => return,
+        Err(_) => {
+            dirty().store(true, Ordering::Relaxed);
+            return;
+        }
     };
     if let Ok(bytes) = serde_json::to_vec(&kept) {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = file.with_extension("tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
+        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, file).is_ok() {
+            return;
         }
     }
+    // Nothing reached the file: try again on the next call.
+    dirty().store(true, Ordering::Relaxed);
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> String {
