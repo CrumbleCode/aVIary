@@ -3,12 +3,14 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::catalog::{self, Catalog, default_builds};
 use crate::config::{AppConfig, Install, Origin, same_exe};
 use crate::detect::{self, Detected};
 use crate::engine::{Engine, ProcessProbe, SystemProbe, Target};
 use crate::error::{Error, Result};
+use crate::library;
 use crate::model::BuildDef;
 use crate::net::{Http, Net};
 use crate::paths::{DataDirs, Roots, data_home};
@@ -55,6 +57,8 @@ pub struct Session {
     pub dirs: DataDirs,
     pub config: AppConfig,
     pub engine: Engine,
+    /// Set once leftover work files have been cleaned, so it runs at most once per session.
+    cleaned_leftovers: AtomicBool,
 }
 
 impl Session {
@@ -75,6 +79,7 @@ impl Session {
             dirs,
             config,
             engine,
+            cleaned_leftovers: AtomicBool::new(false),
         };
         s.refine_builds();
         Ok(s)
@@ -227,12 +232,20 @@ impl Session {
     /// Loads every source. Never fails: problems are listed in the catalog.
     pub fn catalog(&self) -> Catalog {
         let build = self.config.active_install().map(|i| i.build_id.clone());
-        catalog::load(
+        let catalog = catalog::load(
             self.engine.http.as_ref(),
             &self.dirs,
             &self.config,
             build.as_deref(),
-        )
+        );
+        // Once the catalog is known, once per session: drop work files a crash left behind,
+        // without ever blocking a start on a hiccup.
+        if !self.cleaned_leftovers.swap(true, Ordering::SeqCst)
+            && let Err(e) = library::cleanup_leftovers(&self.dirs, &catalog)
+        {
+            tracing::warn!("cleaning up leftover work files: {e}");
+        }
+        catalog
     }
 
     /// What is already known of the catalog, without the network: the official list as an earlier
