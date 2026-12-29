@@ -25,6 +25,10 @@ pub enum Error {
     Conflict(String),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("not a mod file: {0}")]
+    NotAMod(String),
+    #[error("GitHub answers no more questions for now: {0}")]
+    GithubLimit(String),
     #[error("the disk is full")]
     DiskFull,
     #[error("no permission to write to {0}")]
@@ -60,6 +64,8 @@ impl Error {
             Error::Invalid(_) => "invalid",
             Error::Conflict(_) => "conflict",
             Error::NotFound(_) => "not_found",
+            Error::NotAMod(_) => "not_a_mod",
+            Error::GithubLimit(_) => "github_limit",
             Error::DiskFull => "disk_full",
             Error::ReadOnly(_) => "read_only",
             Error::FolderMissing(_) => "folder_missing",

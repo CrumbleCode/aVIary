@@ -136,3 +136,8 @@ export function popularity(e: ModEntry, favorites = 0, now = Date.now()): Popula
 export function useModLists(enabled = true) {
   return useQuery({ queryKey: keys.lists, queryFn: api.modLists, enabled, staleTime: 0 })
 }
+
+/** Mod lists and followed GitHub mods. */
+export function useSources() {
+  return useQuery({ queryKey: keys.sources, queryFn: api.sources })
+}

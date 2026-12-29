@@ -92,7 +92,13 @@ pub enum SourceKind {
         public_key: Option<String>,
     },
     /// A mod author's GitHub repo: aVIary follows its releases. Not checked by aVIary's curators.
-    Github { owner: String, repo: String },
+    Github {
+        owner: String,
+        repo: String,
+        /// Offer test versions (pre-releases) as well.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        prereleases: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

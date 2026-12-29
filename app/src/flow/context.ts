@@ -2,7 +2,8 @@ import { createContext, useContext } from 'react'
 import type { CatalogMod } from '../api'
 
 export interface FlowApi {
-  install: (mod: CatalogMod, version?: string) => void
+  /** `agreed`: the player was just told that nobody checked this mod. */
+  install: (mod: CatalogMod, version?: string, agreed?: boolean) => void
   setEnabled: (key: string, name: string, enabled: boolean) => void
   update: (key: string, name: string, version?: string) => void
   restorePrevious: (key: string, name: string) => void

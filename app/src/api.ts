@@ -283,6 +283,34 @@ export interface SourceView {
   detail: string
   enabled: boolean
   removable: boolean
+  /** Test versions are offered too (GitHub only). */
+  prereleases: boolean
+}
+
+/** A folder the player can send a mod's files to. */
+export type Place = 'mods' | 'plugins' | 'scripts'
+
+/** A mod behind a GitHub link, before it is followed. */
+export interface RepoLook {
+  mod: CatalogMod
+  /** Key of the same mod in aVIary's own list. */
+  known: string | null
+  followed: boolean
+}
+
+/** What aVIary makes of a file, before it is added. */
+export interface FileLook {
+  file: string
+  name: string
+  version: string
+  size: number
+  /** Folders files go to, with how many. */
+  places: [string, number][]
+  left_out: number
+  can_choose: boolean
+  needs: string[]
+  known: string | null
+  like: string | null
 }
 
 /** What a failed command returns. `kind` picks the message and button in the UI. */
@@ -348,7 +376,8 @@ export const api = {
   addInstall: (detected: Detected, makeActive = true) => invoke<Boot>('add_install', { detected, makeActive }),
   removeInstall: (id: string) => invoke<Boot>('remove_install', { id }),
   setActive: (id: string) => invoke<Boot>('set_active', { id }),
-  catalog: (refresh = false) => invoke<Catalog>('catalog', { refresh }),
+  /** `now` also asks GitHub again for mods it was asked about a moment ago. */
+  catalog: (refresh = false, now = false) => invoke<Catalog>('catalog', { refresh, now }),
   catalogCached: () => invoke<Catalog | null>('catalog_cached'),
   installed: () => invoke<Installed | null>('installed'),
   planInstall: (key: string, version?: string) => invoke<InstallPlan>('plan_install', { key, version: version ?? null }),
@@ -406,6 +435,12 @@ export const api = {
   sources: () => invoke<SourceView[]>('sources'),
   addSource: (url: string, publicKey?: string) => invoke<SourceView[]>('add_source', { url, publicKey: publicKey ?? null }),
   setSource: (id: string, enabled: boolean | null, remove = false) => invoke<SourceView[]>('set_source', { id, enabled, remove }),
+  lookUpRepo: (url: string) => invoke<RepoLook>('look_up_repo', { url }),
+  setPrereleases: (id: string, on: boolean) => invoke<SourceView[]>('set_prereleases', { id, on }),
+  lookAtFile: (path: string, place?: Place) => invoke<FileLook>('look_at_file', { path, place: place ?? null }),
+  addFile: (path: string, name: string, version: string, place?: Place, into?: string) =>
+    invoke<{ key: string; version: string; catalog: Catalog }>('add_file', { path, name, version, place: place ?? null, into: into ?? null }),
+  removeFile: (key: string) => invoke<Catalog>('remove_file', { key }),
   storage: () => invoke<{ library_bytes: number }>('storage'),
   cleanUp: () => invoke<{ library_bytes: number }>('clean_up'),
   diagnostics: () => invoke<string>('diagnostics'),

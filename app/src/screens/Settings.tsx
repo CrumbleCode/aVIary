@@ -11,8 +11,9 @@ import { keys } from '../hooks/data'
 import { useAppUpdate } from '../update/context'
 import { setLanguage, resolveLanguage } from '../i18n'
 import { bytes } from '../bytes'
+import { isRepoLink } from '../addMod'
 
-export function Settings({ boot, onAddGame }: { boot: Boot; onAddGame: () => void }) {
+export function Settings({ boot, onAddGame, onAddMod }: { boot: Boot; onAddGame: () => void; onAddMod: () => void }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const setBoot = (b: Boot) => {
@@ -130,7 +131,7 @@ export function Settings({ boot, onAddGame }: { boot: Boot; onAddGame: () => voi
       </section>
 
       <CommunitySettings />
-      <Sources />
+      <Sources onAddMod={onAddMod} />
       <Updates version={boot.version} />
       <Storage lang={i18n.language} />
 
@@ -153,7 +154,8 @@ export function Settings({ boot, onAddGame }: { boot: Boot; onAddGame: () => voi
   )
 }
 
-function Sources() {
+/** Lists of mods. Single mods are added on My mods. */
+function Sources({ onAddMod }: { onAddMod: () => void }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const sources = useQuery({ queryKey: keys.sources, queryFn: api.sources })
@@ -165,12 +167,12 @@ function Sources() {
     qc.setQueryData(keys.sources, s)
     void qc.invalidateQueries({ queryKey: keys.catalog })
   }
-  const isList = url.trim().endsWith('.json')
+  const isMod = isRepoLink(url)
   const add = async () => {
     setBusy(true)
     setError(null)
     try {
-      set(await api.addSource(url, isList ? key : undefined))
+      set(await api.addSource(url, key))
       setUrl('')
       setKey('')
     } catch (e) {
@@ -180,14 +182,14 @@ function Sources() {
     }
   }
   const label = (s: SourceView) =>
-    ({ official: t('settings.sourceOfficial'), github: t('settings.sourceGithub'), registry: t('settings.sourceList'), registry_signed: t('settings.sourceListSigned') })[s.kind]
+    ({ official: t('settings.sourceOfficial'), github: '', registry: t('settings.sourceList'), registry_signed: t('settings.sourceListSigned') })[s.kind]
 
   return (
     <section className="panel">
       <h2>{t('settings.sources')}</h2>
       <p className="muted">{t('settings.sourcesHelp')}</p>
       <ul className="mod-list">
-        {(sources.data ?? []).map((s) => (
+        {(sources.data ?? []).filter((s) => s.kind !== 'github').map((s) => (
           <li key={s.id} className={s.enabled ? 'mod-row' : 'mod-row off'}>
             <Toggle
               checked={s.enabled}
@@ -213,15 +215,23 @@ function Sources() {
         className="row add-source"
         onSubmit={(e) => {
           e.preventDefault()
-          if (url.trim()) void add()
+          if (url.trim() && !isMod) void add()
         }}
       >
         <input type="url" className="search" placeholder={t('settings.addSourcePlaceholder')} aria-label={t('settings.sources')} value={url} onChange={(e) => setUrl(e.target.value)} />
-        {isList && <input className="search" placeholder={t('settings.sourceKey')} aria-label={t('settings.sourceKey')} value={key} onChange={(e) => setKey(e.target.value)} />}
-        <button type="submit" className="btn-primary" disabled={busy || !url.trim()}>
+        {url.trim() && !isMod && <input className="search" placeholder={t('settings.sourceKey')} aria-label={t('settings.sourceKey')} value={key} onChange={(e) => setKey(e.target.value)} />}
+        <button type="submit" className="btn-primary" disabled={busy || !url.trim() || isMod}>
           {t('settings.addSource')}
         </button>
       </form>
+      {isMod && (
+        <p className="note add-hint">
+          {t('settings.isMod')}{' '}
+          <button type="button" className="btn-link" onClick={onAddMod}>
+            {t('settings.toMyMods')}
+          </button>
+        </p>
+      )}
       {error && <ErrorBox error={error} compact />}
     </section>
   )

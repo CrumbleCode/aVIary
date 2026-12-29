@@ -64,7 +64,7 @@
     "sortPopular": "Popular",
     "sortNew": "New",
     "sortUpdated": "Recently updated",
-    "sortName": "Name (A\u2013Z)",
+    "sortName": "Name (A–Z)",
     "install": "Install",
     "installed": "Installed",
     "update": "Update",
@@ -249,13 +249,12 @@
     "theme": "Theme",
     "dark": "Dark",
     "light": "Light",
-    "sources": "Where mods come from",
-    "sourcesHelp": "aVIary's own list is checked by people. You can add a mod's GitHub page or another mod list; those are not checked by aVIary.",
+    "sources": "Mod lists",
+    "sourcesHelp": "aVIary's own list is checked by people. You can add lists made by others here; aVIary does not check those.",
     "addSource": "Add",
-    "addSourcePlaceholder": "https://github.com/author/mod",
+    "addSourcePlaceholder": "https://…/index.json",
     "sourceKey": "Key of the list (optional)",
     "sourceOfficial": "Checked by aVIary",
-    "sourceGithub": "GitHub page, not checked",
     "sourceList": "Mod list, not checked",
     "sourceListSigned": "Mod list with a key",
     "updates": "Updates",
@@ -271,7 +270,9 @@
     "about": "About",
     "disclaimer": "Not affiliated with Rockstar Games or Take-Two Interactive. Contains no game files. Use only your own legally obtained copy.",
     "openSource": "aVIary is free and open source (MIT).",
-    "appearance": "Appearance"
+    "appearance": "Appearance",
+    "isMod": "This is a single mod, not a list. You add it on My mods.",
+    "toMyMods": "Go to My mods"
   },
   "dialogs": {
     "depTitle": "A helper program is needed",
@@ -347,7 +348,8 @@
     "hostTitleOwn": "{{host}} brings its own {{helper}}",
     "replaced": "{{name}} took the place of: {{names}}.",
     "extensionsIn": "Installed along with it: {{names}}. You can switch extensions off or remove them in My mods.",
-    "extensionsFailed": "Could not be downloaded: {{names}}. The mod itself is installed. You can install the extension from Discover."
+    "extensionsFailed": "Could not be downloaded: {{names}}. The mod itself is installed. You can install the extension from Discover.",
+    "unverifiedFile": "{{mod}} comes from your own PC. Nobody at aVIary has checked it. Only install it if you trust the author."
   },
   "errors": {
     "game_running": "Your game is still open. Close it first, then we'll continue.",
@@ -364,7 +366,9 @@
     "not_found": "We couldn't find what we were looking for.",
     "invalid": "This can't be done with your game.",
     "other": "Something went wrong.",
-    "sources": "Some mod sources could not be loaded."
+    "sources": "Some mod sources could not be loaded.",
+    "not_a_mod": "There is no mod in here that aVIary can place. Choose a .zip, .asi, .dll or .luau. Unpack a .rar or .7z first.",
+    "github_limit": "GitHub is not taking more questions for now. Try again within an hour."
   },
   "appUpdate": {
     "title": "aVIary {{version}} is here",
@@ -458,7 +462,8 @@
     "fromTitle": "Import from another install",
     "fromWhich": "Take it from",
     "fromThat": "From {{name}}. Untick what should stay behind; the rest is installed here and saved as a list.",
-    "fromEmpty": "No other install has mods that could be brought over."
+    "fromEmpty": "No other install has mods that could be brought over.",
+    "ownLeftOut": "Not in the list, because they come from your own PC: {{names}}."
   },
   "links": {
     "bad": "That link could not be read.",
@@ -482,5 +487,54 @@
     "failed": "Setting up did not work: {{detail}}",
     "stopped": "Stopped. Nothing was kept.",
     "on": "Switch the mod on first."
+  },
+  "addmod": {
+    "title": "Add a mod",
+    "text": "Is a mod not in Discover? Add it here. aVIary installs it and keeps track of it like any other mod.",
+    "fromGithub": "From GitHub",
+    "find": "Find",
+    "or": "or",
+    "drop": "Drop a file here or click to choose",
+    "dropHelp": ".zip, .asi, .dll or .luau from your PC",
+    "pickTitle": "Choose a mod file",
+    "files": "Mod files",
+    "found": "Found",
+    "view": "View",
+    "onlyAdd": "Only add",
+    "known": "{{mod}} is already in aVIary and has been checked. Install it there.",
+    "knownFile": "This file is {{mod}} from aVIary. Install it there to get updates too.",
+    "repoNote": "Nobody at aVIary has checked this mod. Only install it if you trust the author. New versions show up with your updates.",
+    "fileNote": "Nobody at aVIary has checked this file. Only install it if you trust the author.",
+    "name": "Name",
+    "addAs": "Add as",
+    "asVersion": "New version of {{mod}}",
+    "asNew": "A new mod",
+    "newVersion": "Add a new version",
+    "newVersionOf": "New version of {{mod}}",
+    "goesTo": "Where does it go?",
+    "auto": "Automatic",
+    "choosePlace": "Choose a folder…",
+    "nowhere": "aVIary can't tell where these files go. Check the mod's instructions and choose the folder.",
+    "place": {
+      "mods": "mods folder",
+      "plugins": "VISE plugins",
+      "scripts": "VISE scripts",
+      "game": "the game's folder"
+    },
+    "filesTo_one": "{{count}} file to: {{place}}",
+    "filesTo_other": "{{count}} files to: {{place}}",
+    "needs": "{{names}} is needed and comes along if you don't have it yet.",
+    "leftOut_one": "{{count}} file is not placed, such as a read-me or a program.",
+    "leftOut_other": "{{count}} files are not placed, such as a read-me or a program.",
+    "section": "Added, not installed",
+    "sectionHelp": "Mods you added yourself that are not in this game now.",
+    "fromFile": "From your PC",
+    "noRelease": "no version found that aVIary can install",
+    "followAgain": "Follow again",
+    "testVersions": "Offer test versions",
+    "testVersionsOff": "No more test versions",
+    "testVersionsHelp": "Versions the author marked as a pre-release on GitHub.",
+    "noMod": "No mod found. Is the link right, and did the author put a .zip, .asi, .dll or .luau under Releases?",
+    "looking": "Looking at the file"
   }
 }

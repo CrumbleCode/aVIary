@@ -115,6 +115,25 @@ pub fn extract_any(file: &Path, dest: &Path, url: &str) -> Result<Vec<Entry>> {
     Ok(vec![e])
 }
 
+/// One file of a download, without unpacking the rest.
+pub fn read_one(file: &Path, path: &str) -> Option<Vec<u8>> {
+    if !is_zip(file).ok()? {
+        return fs::read(file).ok();
+    }
+    let mut zip = zip::ZipArchive::new(fs::File::open(file).ok()?).ok()?;
+    let i = (0..zip.len()).find(|&i| {
+        zip.by_index_raw(i)
+            .is_ok_and(|f| f.name().is_ok_and(|n| n.replace('\\', "/") == path))
+    })?;
+    let mut out = vec![];
+    zip.by_index(i)
+        .ok()?
+        .take(MAX_FILE_BYTES)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
+}
+
 /// Lists the files in a zip and checks it: no path escapes, no links, no game files, size limits,
 /// no zip bombs, no duplicate names (Windows is case-insensitive), no encrypted entries.
 pub fn list(zip_path: &Path) -> Result<Vec<Entry>> {
