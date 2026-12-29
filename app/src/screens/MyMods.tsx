@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useDeferredValue, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, latestVersion, toUiError, tr, type InstalledMod, type SourceView, type UiError } from '../api'
 import { EmptyIcon, Loading, ModArt, ModImage } from '../components/Visuals'
-import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react'
+import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus, RefreshCw, Search, Trash2, Wrench } from 'lucide-react'
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
@@ -14,6 +14,7 @@ import { useFlow } from '../flow/context'
 import { keys, modStatus, useCatalog, useInstalled, useSources, useRefresh } from '../hooks/data'
 import { replacements } from '../replaced'
 import { takeovers } from '../takeover'
+import { filterAdded, filterForeign, filterInstalled, normalizeQuery } from '../mymodsFilter'
 
 export function MyMods({
   onOpen,
@@ -38,6 +39,10 @@ export function MyMods({
   const [menu, setMenu] = useState<string | null>(null)
   const [adding, setAdding] = useState<{ file?: string; into?: string } | null>(null)
   const [checking, setChecking] = useState(false)
+  const [query, setQuery] = useState('')
+  // One deferred text feeds the filters, the empty-state checks and the "no results" message, so they always agree.
+  const q = useDeferredValue(query)
+  const searching = normalizeQuery(q) !== ''
   useFolderDrop(!importText, (file) => setAdding((a) => ({ ...a, file })))
 
   if (installed.isPending) return <Loading label={t('common.loading')} />
@@ -62,6 +67,24 @@ export function MyMods({
   }
   const updatable = mods.filter(hasUpdate)
   const added = addedMods(catalog.data, sources.data ?? [], Object.keys(data.state.mods))
+  // The quick search: each list is cut down to the rows with the typed words; the order stays as it is.
+  // Besides the raw fields, the words each row shows: display names of the host and the replacement, the source's name.
+  const shownMods = filterInstalled(mods, q, (m) => {
+    const c = catalogMod(m)
+    return [
+      c?.entry.author,
+      c && tr(c.entry.summary, i18n.language),
+      c?.source_name,
+      m.host && data.state.mods[m.host.key]?.name,
+      m.off_for && data.state.mods[m.off_for]?.name,
+      successors.get(m.key)?.entry.name,
+      m.kind === 'framework' ? t('discover.helper') : undefined,
+      m.source === LOCAL ? t('addmod.fromFile') : undefined,
+    ]
+  })
+  const shownAdded = filterAdded(added, q, (a) => [a.mod && latestVersion(a.mod.entry)?.version, a.mod?.source_name, a.source ? undefined : t('addmod.fromFile')])
+  const shownForeign = filterForeign(data.foreign, q)
+  const noResults = searching && shownMods.length + shownAdded.length + shownForeign.length === 0
   const sourceOf = (m: InstalledMod) => sources.data?.find((s) => s.id === m.source && s.kind === 'github')
   const setSources = (s: SourceView[]) => {
     qc.setQueryData(keys.sources, s)
@@ -203,7 +226,32 @@ export function MyMods({
         </div>
       )}
 
-      {mods.length === 0 ? (
+      {mods.length + added.length + data.foreign.length > 0 && (
+        <label className="search-wrap" style={{ marginBottom: 16 }}>
+          <Search size={15} />
+          <input
+            type="search"
+            className="search"
+            placeholder={t('mymods.search')}
+            aria-label={t('mymods.search')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+        </label>
+      )}
+
+      {noResults && (
+        <div className="empty">
+          <EmptyIcon />
+          <p>{t('mymods.noResults', { query: q.trim() })}</p>
+          <button type="button" className="btn-secondary" onClick={() => setQuery('')}>
+            {t('mymods.clearSearch')}
+          </button>
+        </div>
+      )}
+
+      {mods.length === 0 && !searching && (
         <div className="empty">
           <EmptyIcon />
           <p>{t('mymods.empty')}</p>
@@ -211,9 +259,10 @@ export function MyMods({
             {t('nav.discover')}
           </button>
         </div>
-      ) : (
+      )}
+      {shownMods.length > 0 && (
         <ul className="mod-list">
-          {mods.map((m) => {
+          {shownMods.map((m) => {
             const c = catalogMod(m)
             const next = successors.get(m.key)
             return (
@@ -292,7 +341,7 @@ export function MyMods({
         </ul>
       )}
 
-      {added.length > 0 && (
+      {shownAdded.length > 0 && (
         <section className="manual">
           <div className="section-head">
             <h2>{t('addmod.section')}</h2>
@@ -305,7 +354,7 @@ export function MyMods({
           </div>
           <p className="muted">{t('addmod.sectionHelp')}</p>
           <ul className="mod-list">
-            {added.map((a) => {
+            {shownAdded.map((a) => {
               const v = a.mod && latestVersion(a.mod.entry)
               const name = a.mod?.entry.name ?? a.source?.name ?? a.id
               const paused = a.source && !a.source.enabled
@@ -365,7 +414,7 @@ export function MyMods({
         </section>
       )}
 
-      {data.foreign.length > 0 && (
+      {shownForeign.length > 0 && (
         <section className="manual">
           <h2>{t('mymods.manual')}</h2>
           <p className="muted">{t('mymods.manualHelp')}</p>
@@ -383,7 +432,7 @@ export function MyMods({
             ) : null
           })()}
           <ul className="mod-list">
-            {data.foreign.map((f) => (
+            {shownForeign.map((f) => (
               <li key={f.path} className={f.enabled ? 'mod-row' : 'mod-row off'}>
                 
                 <div className="mod-row-main static">

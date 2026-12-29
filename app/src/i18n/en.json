@@ -207,6 +207,9 @@
   "mymods": {
     "title": "My mods",
     "empty": "No mods yet. Have a look in Discover.",
+    "search": "Search My Mods",
+    "noResults": "No results for \"{{query}}\"",
+    "clearSearch": "Clear search",
     "updateAll": "Update all",
     "updating": "Updating {{name}} ({{n}} of {{total}})",
     "updateAvailable": "Update available",
