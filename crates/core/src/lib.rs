@@ -26,6 +26,7 @@ pub mod lists;
 pub mod model;
 pub mod net;
 pub mod paths;
+pub mod personal;
 pub mod rules;
 pub mod session;
 pub mod state;

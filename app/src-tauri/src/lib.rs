@@ -294,11 +294,44 @@ async fn set_active(app: AppState<'_>, id: String) -> Res<Boot> {
     .await
 }
 
+#[tauri::command]
+async fn personal_mods(
+    app: AppState<'_>,
+    request: aviary_core::personal::Request,
+) -> Res<(
+    aviary_core::personal::Collection,
+    Vec<aviary_core::catalog::CatalogMod>,
+)> {
+    let app = app.inner().clone();
+    blocking(move || {
+        static PERSONAL: Mutex<()> = Mutex::new(());
+        let _serial = lock(&PERSONAL);
+        let (dirs, http) = {
+            let session = lock(&app.session);
+            (session.dirs.clone(), session.engine.http.clone())
+        };
+        let data = aviary_core::personal::run(&dirs, http.as_ref(), request)?;
+        let _session = lock(&app.session);
+        let entries = data
+            .rows
+            .iter()
+            .filter(|row| !row.revisions.is_empty())
+            .map(|row| row.entry())
+            .collect();
+        if let Some(cat) = lock(&app.catalog).as_mut() {
+            aviary_core::personal::merge(&dirs, Arc::make_mut(cat));
+        }
+        Ok((data, entries))
+    })
+    .await
+}
+
 fn catalog_for(app: &App, refresh: bool) -> Arc<Catalog> {
     if !refresh && let Some(c) = lock(&app.catalog).clone() {
         return c;
     }
-    let c = Arc::new(lock(&app.session).catalog());
+    let session = lock(&app.session);
+    let c = Arc::new(session.catalog());
     *lock(&app.catalog) = Some(c.clone());
     c
 }
@@ -614,6 +647,12 @@ async fn export_list(app: AppState<'_>, name: String) -> Res<SharedCodes> {
                 .ok_or_else(|| aviary_core::Error::NotFound(name.clone()))?;
             let state = s.engine.state(t)?;
             let build = t.build.family.clone().unwrap_or_else(|| t.build.id.clone());
+            if list.mods.iter().any(|key| key.starts_with("personal/")) {
+                return Err(aviary_core::Error::Invalid(
+                    "Personal packages are local only. Remove them from the shared list first."
+                        .into(),
+                ));
+            }
             let shared = aviary_core::lists::share(
                 &list.name,
                 &list.mods,
@@ -1415,6 +1454,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
+            personal_mods,
             bootstrap,
             set_prefs,
             americas_preview,

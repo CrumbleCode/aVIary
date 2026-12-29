@@ -2204,3 +2204,203 @@ fn what_takes_the_place_of_mods_keeps_the_players_choices() {
             .is_err()
     );
 }
+
+#[test]
+fn personal_offline_lifecycle() {
+    use aviary_core::personal::{Request, merge, run};
+    let mut w = World::new("larpcity");
+    let b = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &b,
+    };
+    let d = &w.engine.dirs;
+    let path = w.root.join("example.luau");
+    let dest = w.install.exe_dir().join("scripts/example.luau");
+    let mut key = String::new();
+    let mut history = vec![];
+    for content in ["first", "second"] {
+        fs::write(&path, content).unwrap();
+        let data = run(
+            d,
+            &Offline,
+            Request {
+                op: "local".into(),
+                key: key.clone(),
+                value: path.to_string_lossy().into(),
+                label: "v1".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        key = data.rows[0].key.clone();
+        history.push(data.rows[0].revisions[0].version.clone());
+        fs::remove_file(&path).unwrap();
+        merge(d, &mut w.catalog);
+        assert_eq!(w.catalog.mods.iter().filter(|m| m.key == key).count(), 1);
+        w.engine.install(t, &w.catalog, &key, None, &noop).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), content);
+    }
+    assert_ne!(history[0], history[1]);
+    w.engine
+        .install(t, &w.catalog, &key, Some(&history[0]), &noop)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "first");
+    w.engine.set_enabled(t, &key, false, false, &[]).unwrap();
+    assert!(!dest.exists());
+    w.engine.set_enabled(t, &key, true, false, &[]).unwrap();
+    assert!(dest.exists());
+    let r = run(
+        d,
+        &Offline,
+        Request {
+            op: "watch".into(),
+            key: key.clone(),
+            value: "https://github.com/Test/Repo".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.rows[0].key, key);
+    assert!(
+        run(
+            d,
+            &Offline,
+            Request {
+                op: "watch".into(),
+                value: "https://github.com/test/repo".into(),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    let r = run(
+        d,
+        &Offline,
+        Request {
+            op: "refresh".into(),
+            key: key.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(r.rows[0].message.contains("offline"));
+    run(
+        d,
+        &Offline,
+        Request {
+            op: "forget".into(),
+            key: key.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(dest.exists());
+    w.engine.uninstall(t, &key, false).unwrap();
+    assert!(!dest.exists());
+}
+
+#[test]
+fn personal_archive_validation() {
+    use aviary_core::personal::{Request, run};
+    let w = World::new("larpcity");
+    let path = w.root.join("test.zip");
+    let stage = || {
+        run(
+            &w.engine.dirs,
+            &Offline,
+            Request {
+                op: "local".into(),
+                value: path.to_string_lossy().into(),
+                ..Default::default()
+            },
+        )
+    };
+    for bad in [
+        "../bad.asi",
+        "/root.asi",
+        "plugins/Helper.exe",
+        "plugins/Test.asi",
+    ] {
+        zip(&path, &[(bad, b"bad"), ("plugins/test.asi", b"data")]);
+        assert!(stage().is_err(), "{bad}");
+    }
+    fs::write(&path, "junk").unwrap();
+    assert!(stage().is_err());
+    zip(
+        &path,
+        &[
+            ("plugins/test.asi", b"data"),
+            ("scripts/sample.luau", b"text"),
+            ("README.md", b"docs"),
+        ],
+    );
+    let data = stage().unwrap();
+    assert_eq!(data.rows.len(), 1);
+    let files = &data.rows[0].revisions[0].files;
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(
+        files
+            .iter()
+            .any(|f| f.ends_with("{exe}/scripts/sample.luau"))
+    );
+}
+
+#[test]
+fn personal_preserves_script_tree_and_foreign_file() {
+    use aviary_core::personal::{Request, merge, run};
+    let mut w = World::new("larpcity");
+    let b = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &b,
+    };
+    let d = &w.engine.dirs;
+    let path = w.root.join("local.zip");
+    let dest = w.install.exe_dir().join("scripts/personal.luau");
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(&dest, "foreign").unwrap();
+    zip(
+        &path,
+        &[
+            ("scripts/personal.luau", b"new"),
+            ("scripts/lib/icon.png", b"icon"),
+        ],
+    );
+    let data = run(
+        d,
+        &Offline,
+        Request {
+            op: "local".into(),
+            value: path.to_string_lossy().into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    fs::remove_file(&path).unwrap();
+    let row = &data.rows[0];
+    aviary_core::archive::remove_tree(&aviary_core::library::version_dir(
+        d,
+        &row.key,
+        &row.revisions[0].version,
+    ))
+    .unwrap();
+    merge(d, &mut w.catalog);
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, &row.key, None)
+        .unwrap();
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|a| matches!(a, PlanWarning::ForeignFile { .. }))
+    );
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "foreign");
+    w.engine
+        .install(t, &w.catalog, &row.key, None, &noop)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "new");
+    assert!(dest.parent().unwrap().join("lib/icon.png").is_file());
+    w.engine.uninstall(t, &row.key, false).unwrap();
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "foreign");
+}

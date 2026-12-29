@@ -508,13 +508,13 @@ pub struct GhAsset {
     pub download_count: u64,
 }
 
-const GH_HEADERS: [(&str, &str); 2] = [
+pub(crate) const GH_HEADERS: [(&str, &str); 2] = [
     ("Accept", "application/vnd.github+json"),
     ("X-GitHub-Api-Version", "2022-11-28"),
 ];
 
 /// Release files for another system or the source code, never what a Windows build installs.
-fn other_platform(name: &str) -> bool {
+pub(crate) fn other_platform(name: &str) -> bool {
     [
         "linux", "pengvin", "macos", "darwin", "-source", "_source", ".tar.gz",
     ]
@@ -583,24 +583,75 @@ pub fn github_entry(
     repo: &str,
     preferred_build: Option<&str>,
 ) -> Result<ModEntry> {
-    let (repo_json, _) = fetch_cached(
-        http,
-        dirs,
-        &format!("gh-{source_id}-repo.json"),
-        &format!("https://api.github.com/repos/{owner}/{repo}"),
-        &GH_HEADERS,
-    )?;
-    let r: GhRepo = serde_json::from_slice(&repo_json)
-        .map_err(|e| Error::Invalid(format!("GitHub repo: {e}")))?;
-    let (rel_json, _) = fetch_cached(
-        http,
-        dirs,
-        &format!("gh-{source_id}-releases.json"),
-        &format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=15"),
-        &GH_HEADERS,
-    )?;
-    let releases: Vec<GhRelease> = serde_json::from_slice(&rel_json)
-        .map_err(|e| Error::Invalid(format!("GitHub releases: {e}")))?;
+    let public_release = || -> Result<GhRelease> {
+        let files = crate::personal::pages(http, &format!("{owner}/{repo}"))?;
+        let tag_name = files[0].tag.clone();
+        let assets = files
+            .into_iter()
+            .filter(|f| f.tag == tag_name)
+            .map(|f| GhAsset {
+                id: 0,
+                name: f.filename,
+                size: 0,
+                browser_download_url: f.url,
+                digest: None,
+                download_count: 0,
+            })
+            .collect();
+        Ok(GhRelease {
+            tag_name,
+            name: None,
+            published_at: None,
+            body: None,
+            draft: false,
+            prerelease: false,
+            assets,
+        })
+    };
+    let via_api = || -> Result<(GhRepo, Vec<GhRelease>)> {
+        let (repo_json, _) = fetch_cached(
+            http,
+            dirs,
+            &format!("gh-{source_id}-repo.json"),
+            &format!("https://api.github.com/repos/{owner}/{repo}"),
+            &GH_HEADERS,
+        )?;
+        let r: GhRepo = serde_json::from_slice(&repo_json)
+            .map_err(|e| Error::Invalid(format!("GitHub repo: {e}")))?;
+        let (rel_json, stale) = fetch_cached(
+            http,
+            dirs,
+            &format!("gh-{source_id}-releases.json"),
+            &format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=15"),
+            &GH_HEADERS,
+        )?;
+        let mut releases: Vec<GhRelease> = serde_json::from_slice(&rel_json)
+            .map_err(|e| Error::Invalid(format!("GitHub releases: {e}")))?;
+        if stale
+            && let Ok(next) = public_release()
+            && !releases.iter().any(|r| r.tag_name == next.tag_name)
+        {
+            releases.insert(0, next);
+        }
+        Ok((r, releases))
+    };
+    let (r, releases) = match via_api() {
+        Ok(pair) => pair,
+        Err(original) => {
+            // REST quotas do not apply to ordinary public release links.
+            // Keep the existing source key, platform ordering and install checks.
+            let Ok(release) = public_release() else {
+                return Err(original);
+            };
+            tracing::warn!("Using public release page for {owner}/{repo} after {original}");
+            let metadata=GhRepo{
+                name:repo.into(),owner:GhOwner{login:owner.into()},
+                description:Some("Latest stable release from GitHub's public downloads page. API metadata unavailable.".into()),
+                license:None,created_at:None,html_url:String::new(),
+            };
+            (metadata, vec![release])
+        }
+    };
     let mut versions = vec![];
     let mut downloads = 0;
     for rel in releases.iter().filter(|r| !r.draft) {

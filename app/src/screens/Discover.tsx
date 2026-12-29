@@ -34,6 +34,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const { mods, hidden } = useMemo(() => {
     let hidden = 0
     const list = (catalog.data?.mods ?? []).filter((m) => {
+      if (m.key.startsWith("personal/")) return false
       if (unavailable(modFit(m, buildId)) && !showAll) {
         hidden++
         return false

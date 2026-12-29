@@ -227,18 +227,23 @@ impl Session {
     /// Loads every source. Never fails: problems are listed in the catalog.
     pub fn catalog(&self) -> Catalog {
         let build = self.config.active_install().map(|i| i.build_id.clone());
-        catalog::load(
+        let mut result = catalog::load(
             self.engine.http.as_ref(),
             &self.dirs,
             &self.config,
             build.as_deref(),
-        )
+        );
+        crate::personal::merge(&self.dirs, &mut result);
+        result
     }
 
     /// What is already known of the catalog, without the network: the official list as an earlier
     /// run last accepted it. `None` before the first good load. Own sources come with [`Session::catalog`].
     pub fn catalog_cached(&self) -> Option<Catalog> {
-        catalog::load_cached(&self.dirs, Some(&catalog::official_key()))
+        catalog::load_cached(&self.dirs, Some(&catalog::official_key())).map(|mut c| {
+            crate::personal::merge(&self.dirs, &mut c);
+            c
+        })
     }
 
     /// Build definitions without going online (cached index, else built-in).

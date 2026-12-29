@@ -110,7 +110,19 @@ pub fn ensure(
     let mut tried_fresh = false;
     let actual = loop {
         let resumed = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
-        download_with_fallback(http, &asset.url, &part, max, progress)?;
+        if asset.url.starts_with("personal://") {
+            if !key.starts_with("personal/")
+                || asset.sha256.len() != 64
+                || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Error::Invalid("Invalid personal asset".into()));
+            }
+            let source = dirs.home.join("personal-packages").join(&asset.sha256);
+            fs::create_dir_all(dirs.downloads()).ctx(|| "creating download folder".into())?;
+            fs::copy(source, &part).ctx(|| "reading saved personal mod".into())?;
+        } else {
+            download_with_fallback(http, &asset.url, &part, max, progress)?;
+        }
         let actual_size = fs::metadata(&part)
             .ctx(|| part.display().to_string())?
             .len();

@@ -1,0 +1,11 @@
+.personal fieldset {border:0; min-width:0; padding:0; margin:0; display:grid; gap:18px}
+.personal .panel {min-width:0; overflow-wrap:anywhere}
+.personal .p-line {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}
+.personal input:not([type=checkbox]),.personal select {border:1px solid #8886;border-radius:8px;color:inherit;background:transparent;padding:9px;min-width:0;max-width:100%;font:inherit}
+.personal input:not([type=checkbox]),.personal select {flex:1 1 200px}
+.personal option {background:#171921;color:white}
+.personal p {font-size:14px;opacity:.85;margin:8px 0 15px}
+.personal [role=alert] {color:#ff8266}
+.personal pre {font-size:12px;max-height:180px;overflow:auto;line-height:1.75;background:#7771;padding:12px;border-radius:8px}
+.personal summary {cursor:pointer;font-size:14px}
+.sidebar { overflow-y: auto }
