@@ -3,9 +3,41 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::error::{Error, IoContext, Result};
+
+/// A stop signal a download loop checks every chunk: `cancel()` sets it, the next read ends with
+/// `Error::Cancelled`. Shared and Clone so a caller can keep one handle and hand out another.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks a running operation to stop at the next check.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether [`Cancel::cancel`] was called.
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// `Err(Error::Cancelled)` once cancelled, `Ok(())` otherwise.
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
 
 /// The answer to a GET.
 pub enum Fetched {
@@ -31,6 +63,21 @@ pub trait Http: Send + Sync {
         max_bytes: u64,
         progress: Progress,
     ) -> Result<()>;
+
+    /// [`Http::download`], but [`Cancel::cancel`] stops it between chunks. Defaults to a plain
+    /// download so existing implementations keep working.
+    fn download_cancellable(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        dest: &Path,
+        max_bytes: u64,
+        progress: Progress,
+        cancel: &Cancel,
+    ) -> Result<()> {
+        cancel.check()?;
+        self.download(url, headers, dest, max_bytes, progress)
+    }
 }
 
 pub struct Net {
@@ -123,49 +170,65 @@ impl Http for Net {
         max_bytes: u64,
         progress: Progress,
     ) -> Result<()> {
+        self.download_cancellable(url, headers, dest, max_bytes, progress, &Cancel::new())
+    }
+
+    fn download_cancellable(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        dest: &Path,
+        max_bytes: u64,
+        progress: Progress,
+        cancel: &Cancel,
+    ) -> Result<()> {
+        cancel.check()?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).ctx(|| format!("creating {}", parent.display()))?;
         }
         // What an earlier attempt already wrote is kept: the server is asked for the rest only.
-        let (mut reader, total, have): (Box<dyn Read>, Option<u64>, u64) =
-            if let Some(p) = file_url_path(url) {
-                let f = fs::File::open(&p).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::NotFound => Error::NotFound(url.to_string()),
-                    _ => Error::Network(format!("{url}: {e}")),
-                })?;
-                let len = f.metadata().ok().map(|m| m.len());
-                (Box::new(f), len, 0)
+        let (mut reader, total, have): (Box<dyn Read>, Option<u64>, u64) = if let Some(p) =
+            file_url_path(url)
+        {
+            let f = fs::File::open(&p).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::NotFound(url.to_string()),
+                _ => Error::Network(format!("{url}: {e}")),
+            })?;
+            let len = f.metadata().ok().map(|m| m.len());
+            (Box::new(f), len, 0)
+        } else {
+            let have = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+            let mut req = self.client.get(url);
+            for (k, v) in headers {
+                req = req.header(*k, *v);
+            }
+            if have > 0 {
+                req = req.header("Range", format!("bytes={have}-"));
+            }
+            let resp = req.send().map_err(net_err)?;
+            let status = resp.status();
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(Error::NotFound(url.to_string()));
+            }
+            if have > 0 && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                // What was kept does not belong to this file any more: start at the first byte.
+                // A kept file that cannot be removed would make the retry ask for the same range
+                // again and again, so a failed delete is an error, not a retry.
+                fs::remove_file(dest).map_err(|e| Error::Network(format!("{url}: {e}")))?;
+                return self.download_cancellable(url, headers, dest, max_bytes, progress, cancel);
+            }
+            if !status.is_success() {
+                return Err(Error::Network(format!("{url}: HTTP {status}")));
+            }
+            if have > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT {
+                let total = resp.content_length().map(|n| n + have);
+                (Box::new(resp), total, have)
             } else {
-                let have = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
-                let mut req = self.client.get(url);
-                for (k, v) in headers {
-                    req = req.header(*k, *v);
-                }
-                if have > 0 {
-                    req = req.header("Range", format!("bytes={have}-"));
-                }
-                let resp = req.send().map_err(net_err)?;
-                let status = resp.status();
-                if status == reqwest::StatusCode::NOT_FOUND {
-                    return Err(Error::NotFound(url.to_string()));
-                }
-                if have > 0 && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-                    // What was kept does not belong to this file any more: start at the first byte.
-                    let _ = fs::remove_file(dest);
-                    return self.download(url, headers, dest, max_bytes, progress);
-                }
-                if !status.is_success() {
-                    return Err(Error::Network(format!("{url}: HTTP {status}")));
-                }
-                if have > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT {
-                    let total = resp.content_length().map(|n| n + have);
-                    (Box::new(resp), total, have)
-                } else {
-                    // The whole file (a server that ignores the range header): begin again.
-                    let total = resp.content_length();
-                    (Box::new(resp), total, 0)
-                }
-            };
+                // The whole file (a server that ignores the range header): begin again.
+                let total = resp.content_length();
+                (Box::new(resp), total, 0)
+            }
+        };
         if let Some(actual) = total.filter(|t| *t > max_bytes) {
             return Err(Error::TooLarge {
                 max: max_bytes,
@@ -183,6 +246,7 @@ impl Http for Net {
         let mut buf = vec![0u8; 1 << 16];
         let mut done = have;
         loop {
+            cancel.check()?;
             let n = reader
                 .read(&mut buf)
                 .map_err(|e| Error::Network(format!("{url}: {e}")))?;
@@ -378,5 +442,64 @@ mod tests {
         let seen = server.join().unwrap();
         assert_eq!(range_start(&seen[1]), None, "{}", seen[1]);
         assert_eq!(fs::read(&dest).unwrap(), whole);
+    }
+
+    #[test]
+    fn cancelling_a_download_keeps_the_bytes_already_written() {
+        let whole = body();
+        let b = whole.clone();
+        let (url, _server) = serve(1, move |_| response("200 OK", "", &b));
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("x.part");
+        let cancel = Cancel::new();
+        let c = cancel.clone();
+        let first = Arc::new(AtomicU64::new(u64::MAX));
+        let f = first.clone();
+        // The first chunk lands, then the stop signal comes: the next read must refuse.
+        let progress = move |done: u64, _: Option<u64>| {
+            let _ = f.compare_exchange(u64::MAX, done, Ordering::SeqCst, Ordering::SeqCst);
+            c.cancel();
+        };
+        let err = local()
+            .download_cancellable(&url, &[], &dest, 1 << 20, &progress, &cancel)
+            .unwrap_err();
+        assert!(matches!(err, Error::Cancelled), "{err}");
+        let got = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+        assert!(got > 0, "no bytes were kept");
+        assert!(got < whole.len() as u64, "it did not stop");
+        assert!(
+            first.load(Ordering::SeqCst) >= got,
+            "progress reported {} before {} bytes were kept",
+            first.load(Ordering::SeqCst),
+            got
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_range_whose_kept_file_cannot_be_removed_fails_instead_of_looping() {
+        use std::os::unix::fs::PermissionsExt;
+        let (url, server) = serve(2, |_: &str| {
+            response(
+                "416 Range Not Satisfiable",
+                "Content-Range: bytes */4\r\n",
+                &[],
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        let dest = locked.join("x.part");
+        fs::write(&dest, b"stale").unwrap();
+        // Deleting the kept file fails in a read-only folder; asking for the same range again
+        // would repeat forever.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let noop = |_: u64, _: Option<u64>| {};
+        let r = local().download(&url, &[], &dest, 1 << 20, &noop);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let seen = server.join().unwrap();
+        let err = r.unwrap_err();
+        assert!(matches!(err, Error::Network(_)), "{err}");
+        assert_eq!(seen.len(), 1, "it asked the server again: {:?}", seen);
     }
 }

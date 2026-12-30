@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::archive::{self, Entry, MAX_ARCHIVE_BYTES, remove_tree};
+use crate::catalog::Catalog;
 use crate::crypto::sha256_file;
 use crate::error::{Error, IoContext, Result};
 use crate::model::Asset;
-use crate::net::{Http, Progress};
+use crate::net::{Cancel, Http, Progress};
 use crate::paths::DataDirs;
 
 /// What is stored next to an extracted version.
@@ -91,6 +92,7 @@ pub fn ensure(
     version: &str,
     asset: &Asset,
     progress: Progress,
+    cancel: &Cancel,
 ) -> Result<Item> {
     if let Some(item) = get(dirs, key, version)
         && (asset.sha256.is_empty() || item.meta.asset_sha256 == asset.sha256)
@@ -115,7 +117,7 @@ pub fn ensure(
     let mut tried_fresh = false;
     let actual = loop {
         let resumed = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
-        match download_with_fallback(http, &asset.url, &part, max, progress) {
+        match download_with_fallback(http, &asset.url, &part, max, progress, cancel) {
             Ok(()) => {}
             // More bytes than the file that was checked has: its maker put another one behind the
             // same link. That is a changed download, not an unsafe one.
@@ -208,20 +210,22 @@ fn download_with_fallback(
     dest: &Path,
     max: u64,
     progress: Progress,
+    cancel: &Cancel,
 ) -> Result<()> {
-    match http.download(url, &[], dest, max, progress) {
+    match http.download_cancellable(url, &[], dest, max, progress, cancel) {
         Ok(()) => Ok(()),
         Err(Error::Network(first)) => {
             let Some(api) = github_api_asset_url(http, url) else {
                 return Err(Error::Network(first));
             };
             tracing::warn!("direct download failed ({first}); trying the GitHub API");
-            http.download(
+            http.download_cancellable(
                 &api,
                 &[("Accept", "application/octet-stream")],
                 dest,
                 max,
                 progress,
+                cancel,
             )
         }
         Err(e) => Err(e),
@@ -286,6 +290,54 @@ pub fn remove(dirs: &DataDirs, key: &str, in_use: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Clears abandoned work files: `*.extracting` folders left by an interrupted extraction, and
+/// `.part` downloads whose `key`/`version` is no longer in the catalog. Runs once at start-up, when
+/// nothing can be extracting and no job is running; failures are best-effort so this never blocks a
+/// start. Only work files are touched — no library versions, backups or state.
+pub fn cleanup_leftovers(dirs: &DataDirs, catalog: &Catalog) -> Result<()> {
+    // Folders a crashed extraction left behind. Nothing extracts now, so every `*.extracting` is junk.
+    let mut extracting = Vec::new();
+    // They sit at `<key>/<version>.extracting`: no need to walk through every mod's files.
+    for e in walkdir::WalkDir::new(dirs.library())
+        .max_depth(2)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if e.file_type().is_dir() && e.file_name().to_string_lossy().ends_with(".extracting") {
+            extracting.push(e.path().to_path_buf());
+        }
+    }
+    for dir in extracting {
+        let _ = remove_tree(&dir);
+    }
+
+    // An empty catalog means the list could not be loaded (offline, no saved copy): then nothing
+    // is known about which versions still exist, so no `.part` is judged stale.
+    if catalog.mods.is_empty() {
+        return Ok(());
+    }
+
+    // The `.part` files the catalog still knows, so a resume across a restart keeps working. Any
+    // other `.part` is a download whose version vanished (mod removed, version dropped, key renamed).
+    let mut expected = std::collections::HashSet::new();
+    for m in &catalog.mods {
+        for v in &m.entry.versions {
+            expected.insert(format!("{}-{}.part", safe(&m.key), safe(&v.version)));
+        }
+    }
+
+    let Ok(rd) = fs::read_dir(dirs.downloads()) else {
+        return Ok(());
+    };
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".part") && !expected.contains(&name) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// Total size of the library in bytes.
 pub fn size(dirs: &DataDirs) -> u64 {
     walkdir::WalkDir::new(dirs.library())
@@ -300,9 +352,146 @@ pub fn size(dirs: &DataDirs) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{Catalog, CatalogMod, Trust};
+    use crate::model::{Claims, ModEntry, ModKind, ModVersion, Text};
     use crate::net::Fetched;
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn mod_version(version: &str) -> ModVersion {
+        ModVersion {
+            version: version.into(),
+            released: String::new(),
+            asset: Asset {
+                url: String::new(),
+                sha256: String::new(),
+                size: 0,
+            },
+            fallback_assets: vec![],
+            builds: std::collections::BTreeMap::new(),
+            install: vec![],
+            keep_on_update: vec![],
+            launch: vec![],
+            installer: None,
+            ini: vec![],
+            extras: vec![],
+            reviewed: None,
+            changelog: None,
+            provides: vec![],
+            available: true,
+        }
+    }
+
+    fn catalog_mod(key: &str, versions: &[&str]) -> CatalogMod {
+        CatalogMod {
+            fit: Default::default(),
+            key: key.into(),
+            source_id: "official".into(),
+            source_name: "aVIary".into(),
+            trust: Trust::Checked,
+            entry: ModEntry {
+                schema: 1,
+                id: key.into(),
+                name: key.to_uppercase(),
+                author: "test".into(),
+                homepage: format!("https://github.com/test/{key}"),
+                license: "MIT".into(),
+                kind: ModKind::Mod,
+                category: vec![],
+                summary: Text::new(),
+                description: Text::new(),
+                how_to_use: Text::new(),
+                images: vec![],
+                claims: Claims::default(),
+                requires: vec![],
+                conflicts: vec![],
+                extensions: vec![],
+                replaces: vec![],
+                versions: versions.iter().map(|v| mod_version(v)).collect(),
+                downloads: None,
+                repo_created: None,
+                stars: None,
+                forks: None,
+                external_stats: None,
+            },
+        }
+    }
+
+    fn catalog_with(mods: Vec<CatalogMod>) -> Catalog {
+        Catalog {
+            builds: vec![],
+            mods,
+            problems: vec![],
+            offline: false,
+            generated: None,
+        }
+    }
+
+    #[test]
+    fn cleanup_removes_extracting_folders_but_keeps_normal_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let lib = dirs.library();
+        fs::create_dir_all(lib.join("demo").join("1.0").join("files")).unwrap();
+        fs::create_dir_all(lib.join("demo").join("2.0.extracting").join("files")).unwrap();
+        let catalog = catalog_with(vec![catalog_mod("demo", &["1.0", "2.0"])]);
+        cleanup_leftovers(&dirs, &catalog).unwrap();
+        assert!(
+            lib.join("demo").join("1.0").is_dir(),
+            "a normal version went away"
+        );
+        assert!(
+            !lib.join("demo").join("2.0.extracting").exists(),
+            "the leftover stayed"
+        );
+    }
+
+    #[test]
+    fn cleanup_removes_orphan_parts_but_keeps_known_parts_and_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let down = dirs.downloads();
+        fs::create_dir_all(&down).unwrap();
+        fs::write(down.join("demo-1.0.part"), b"x").unwrap();
+        fs::write(down.join("demo-99.0.part"), b"x").unwrap();
+        fs::write(down.join("ghost-1.0.part"), b"x").unwrap();
+        fs::write(down.join("uv-1.2.zip"), b"x").unwrap();
+        let catalog = catalog_with(vec![catalog_mod("demo", &["1.0"])]);
+        cleanup_leftovers(&dirs, &catalog).unwrap();
+        assert!(
+            down.join("demo-1.0.part").is_file(),
+            "a part the catalog still lists went away"
+        );
+        assert!(
+            !down.join("demo-99.0.part").exists(),
+            "an unknown version's part stayed"
+        );
+        assert!(
+            !down.join("ghost-1.0.part").exists(),
+            "an unknown mod's part stayed"
+        );
+        assert!(
+            down.join("uv-1.2.zip").is_file(),
+            "an unrelated download went away"
+        );
+    }
+
+    #[test]
+    fn cleanup_keeps_parts_when_the_catalog_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let down = dirs.downloads();
+        fs::create_dir_all(&down).unwrap();
+        fs::write(down.join("demo-1.0.part"), b"x").unwrap();
+        fs::create_dir_all(dirs.library().join("demo").join("1.0.extracting")).unwrap();
+        // A list that failed to load leaves an empty catalog; the `.part` must not be thrown away.
+        cleanup_leftovers(&dirs, &catalog_with(vec![])).unwrap();
+        assert!(
+            down.join("demo-1.0.part").is_file(),
+            "an unloaded catalog removed a part"
+        );
+        assert!(!dirs.library().join("demo").join("1.0.extracting").exists());
+    }
 
     fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut cur = std::io::Cursor::new(Vec::new());
@@ -418,7 +607,7 @@ mod tests {
             body: zip.clone(),
             calls: AtomicUsize::new(0),
         };
-        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop) {
+        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()) {
             Ok(_) => panic!("a cut-off download must fail"),
             Err(e) => e,
         };
@@ -430,7 +619,7 @@ mod tests {
             "the part of the first try was thrown away"
         );
 
-        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()).unwrap();
         assert!(item.file("a.asi").is_file());
         assert_eq!(http.calls.load(Ordering::SeqCst), 2);
         assert!(!part.exists());
@@ -449,7 +638,7 @@ mod tests {
             body: zip.clone(),
             calls: AtomicUsize::new(0),
         };
-        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop).unwrap();
+        let item = ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()).unwrap();
         assert!(item.file("a.asi").is_file());
         assert_eq!(
             http.calls.load(Ordering::SeqCst),
@@ -474,7 +663,7 @@ mod tests {
             ..checked
         };
         let http = crate::net::Net::new().unwrap();
-        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop) {
+        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop, &Cancel::new()) {
             Ok(_) => panic!("another file than the checked one must not go in"),
             Err(e) => e,
         };

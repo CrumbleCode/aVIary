@@ -414,8 +414,21 @@ pub fn load(
         }
     }
 
-    for s in config.sources.iter().filter(|s| s.enabled) {
-        match load_source(http, dirs, s, preferred_build) {
+    // Every enabled extra source is fetched next to the others; the results are zipped back with
+    // the sources so mods are extended in config order and problems are pushed in config order.
+    let sources: Vec<&SourceConfig> = config.sources.iter().filter(|s| s.enabled).collect();
+    let fetched: Vec<Result<Vec<CatalogMod>>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = sources
+            .iter()
+            .map(|s| sc.spawn(move || load_source(http, dirs, s, preferred_build)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    for (s, res) in sources.iter().zip(fetched) {
+        match res {
             Ok(mods) => cat.mods.extend(mods),
             Err(e) => cat.problems.push(problem(&s.id, &s.name, &e)),
         }
@@ -981,8 +994,8 @@ mod tests {
         assert!(load_index(&http, &dirs, "official-index", &urls, Some(&public)).is_err());
     }
 
-    /// A signed official list with one mod, saved as the good copy an earlier run left behind.
-    fn save_good_list(dirs: &DataDirs, secret: &str, id: &str) -> Vec<u8> {
+    /// One test [`ModEntry`] with a single version.
+    fn mod_entry(id: &str) -> ModEntry {
         let v = ModVersion {
             version: "1.0.0".into(),
             released: String::new(),
@@ -1004,7 +1017,7 @@ mod tests {
             provides: vec![],
             available: true,
         };
-        let m = ModEntry {
+        ModEntry {
             schema: 1,
             id: id.into(),
             name: id.into(),
@@ -1031,12 +1044,16 @@ mod tests {
             stars: None,
             forks: None,
             external_stats: None,
-        };
+        }
+    }
+
+    /// A signed official list with one mod, saved as the good copy an earlier run left behind.
+    fn save_good_list(dirs: &DataDirs, secret: &str, id: &str) -> Vec<u8> {
         let body = serde_json::to_vec(&Index {
             schema: 1,
             generated: "saved".into(),
             builds: vec![],
-            mods: vec![m],
+            mods: vec![mod_entry(id)],
         })
         .unwrap();
         let sig = crypto::sign(secret, &body).unwrap();
@@ -1143,5 +1160,144 @@ mod tests {
             .map(|a| a.name.as_str())
             .collect();
         assert_eq!(names, ["NSFWear.zip", "nsfwear.dll"]);
+    }
+
+    /// A registry source with a public key, enabled.
+    fn registry_source(id: &str, url: &str, public: &str) -> SourceConfig {
+        SourceConfig {
+            id: id.into(),
+            name: id.into(),
+            kind: SourceKind::Registry {
+                url: url.into(),
+                public_key: Some(public.into()),
+            },
+            enabled: true,
+        }
+    }
+
+    /// A signed index (list + signature) holding one test mod per id.
+    fn signed_index(secret: &str, ids: &[&str]) -> (Vec<u8>, Vec<u8>) {
+        let body = serde_json::to_vec(&Index {
+            schema: 1,
+            generated: "now".into(),
+            builds: vec![],
+            mods: ids.iter().map(|id| mod_entry(id)).collect(),
+        })
+        .unwrap();
+        let sig = crypto::sign(secret, &body).unwrap().into_bytes();
+        (body, sig)
+    }
+
+    /// Serves two registry sources. Asking for `src-a`'s list waits for `src-b`'s list request:
+    /// `met` says whether both were asked for at the same time.
+    struct SourcesTogetherHttp {
+        a: Vec<u8>,
+        a_sig: Vec<u8>,
+        b: Vec<u8>,
+        b_sig: Vec<u8>,
+        b_requested: AtomicBool,
+        met: AtomicBool,
+    }
+
+    impl Http for SourcesTogetherHttp {
+        fn get(&self, url: &str, _: &[(&str, &str)], _: Option<&str>) -> Result<Fetched> {
+            let body = match url {
+                "https://src-a/index.json" => {
+                    for _ in 0..1000 {
+                        if self.b_requested.load(Ordering::SeqCst) {
+                            self.met.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    &self.a
+                }
+                "https://src-a/index.json.sig" => &self.a_sig,
+                "https://src-b/index.json" => {
+                    self.b_requested.store(true, Ordering::SeqCst);
+                    &self.b
+                }
+                "https://src-b/index.json.sig" => &self.b_sig,
+                other => return Err(Error::Network(format!("{other} unreachable"))),
+            };
+            Ok(Fetched::Body {
+                bytes: body.clone(),
+                etag: None,
+            })
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &Path,
+            _: u64,
+            _: crate::net::Progress,
+        ) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn extra_sources_are_fetched_at_the_same_time() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        let (a_body, a_sig) = signed_index(&secret, &[]);
+        let (b_body, b_sig) = signed_index(&secret, &[]);
+        let http = SourcesTogetherHttp {
+            a: a_body,
+            a_sig,
+            b: b_body,
+            b_sig,
+            b_requested: AtomicBool::new(false),
+            met: AtomicBool::new(false),
+        };
+        let config = AppConfig {
+            official_index_url: Some("https://official-unreachable/index.json".into()),
+            sources: vec![
+                registry_source("src-a", "https://src-a/index.json", &public),
+                registry_source("src-b", "https://src-b/index.json", &public),
+            ],
+            ..AppConfig::default()
+        };
+        let cat = load(&http, &dirs, &config, None);
+        assert!(
+            http.met.load(Ordering::SeqCst),
+            "src-a was asked before src-b's request went out"
+        );
+        // The official list is unreachable on purpose; only its problem is reported besides none.
+        let problems: Vec<&str> = cat.problems.iter().map(|p| p.source_id.as_str()).collect();
+        assert_eq!(problems, [OFFICIAL_ID]);
+        assert!(cat.mods.is_empty());
+    }
+
+    #[test]
+    fn a_failing_source_does_not_move_the_others_or_their_problems() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path());
+        let (secret, public) = crypto::generate_keypair();
+        let (ok_body, ok_sig) = signed_index(&secret, &["m1"]);
+        // Only the ok source's URLs are served: the bad one fails with a network error.
+        let http = FakeHttp::new(&[
+            ("https://src-ok/index.json", &ok_body),
+            ("https://src-ok/index.json.sig", &ok_sig),
+        ]);
+        let config = AppConfig {
+            official_index_url: Some("https://official-unreachable/index.json".into()),
+            sources: vec![
+                registry_source("src-ok", "https://src-ok/index.json", &public),
+                registry_source("src-bad", "https://src-bad/index.json", &public),
+            ],
+            ..AppConfig::default()
+        };
+        let cat = load(&http, &dirs, &config, None);
+        let problems: Vec<(&str, &str)> = cat
+            .problems
+            .iter()
+            .map(|p| (p.source_id.as_str(), p.kind.as_str()))
+            .collect();
+        assert_eq!(problems, [(OFFICIAL_ID, "network"), ("src-bad", "network")]);
+        let keys: Vec<&str> = cat.mods.iter().map(|m| m.key.as_str()).collect();
+        assert_eq!(keys, ["src-ok/m1"]);
     }
 }

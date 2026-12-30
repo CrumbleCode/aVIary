@@ -372,7 +372,8 @@
     "other": "Er ging iets mis.",
     "sources": "Sommige modbronnen konden niet geladen worden.",
     "not_a_mod": "Hier zit geen mod in die aVIary kan plaatsen. Kies een .zip, .asi, .dll of .luau. Een .rar of .7z pak je eerst uit.",
-    "github_limit": "GitHub laat nu even geen vragen meer toe. Probeer het binnen een uur opnieuw."
+    "github_limit": "GitHub laat nu even geen vragen meer toe. Probeer het binnen een uur opnieuw.",
+    "cancelled": "Geannuleerd."
   },
   "appUpdate": {
     "title": "aVIary {{version}} is er",

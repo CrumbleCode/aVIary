@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::guess::PROXY_NAMES;
 use crate::library::{self, Item};
 use crate::model::{BuildDef, ModKind, ModVersion, compare_versions, localized};
-use crate::net::{Http, Progress};
+use crate::net::{Cancel, Http, Progress};
 use crate::paths::{DataDirs, RootToken, Roots, TokenPath};
 use crate::rules::{self, Placement};
 use crate::state::{
@@ -58,6 +58,8 @@ pub struct Engine {
     pub dirs: DataDirs,
     pub http: Arc<dyn Http>,
     pub probe: Arc<dyn ProcessProbe>,
+    /// Set to stop a running download/apply: checked before it starts and between chunks.
+    cancel: Cancel,
 }
 
 /// The build an operation works on.
@@ -291,9 +293,30 @@ fn load_hash_memory_once(dirs: &DataDirs) -> PathBuf {
     memory
 }
 
+/// Sums the progress of downloads running side by side into one aggregate. Every slot's total must
+/// be known (a non-zero asset size); when any size is missing each download reports its own numbers
+/// instead (the caller gets `None` and falls back).
+fn aggregate_progress(done_by_slot: &[u64], totals_by_slot: &[u64]) -> Option<(u64, u64)> {
+    if done_by_slot.len() != totals_by_slot.len() || totals_by_slot.contains(&0) {
+        return None;
+    }
+    Some((done_by_slot.iter().sum(), totals_by_slot.iter().sum()))
+}
+
 impl Engine {
     pub fn new(dirs: DataDirs, http: Arc<dyn Http>, probe: Arc<dyn ProcessProbe>) -> Self {
-        Self { dirs, http, probe }
+        Self {
+            dirs,
+            http,
+            probe,
+            cancel: Cancel::new(),
+        }
+    }
+
+    /// Runs this engine with a cancel signal the UI can trip (`cancel_job`).
+    pub fn with_cancel(mut self, cancel: Cancel) -> Self {
+        self.cancel = cancel;
+        self
     }
 
     pub fn state(&self, t: Target) -> Result<InstallState> {
@@ -886,6 +909,7 @@ impl Engine {
                 version,
                 &v.asset,
                 progress,
+                &self.cancel,
             );
         }
         // One of the other files was used before: its copy is still in the library.
@@ -905,6 +929,7 @@ impl Engine {
             version,
             &v.asset,
             progress,
+            &self.cancel,
         )?;
         for alt in alts {
             if !item.placing().guess.uncertain {
@@ -912,7 +937,15 @@ impl Engine {
             }
             // The copy in the library is the file that did not fit: make room for the next one.
             crate::archive::remove_tree(&library::version_dir(&self.dirs, key, version))?;
-            item = library::ensure(self.http.as_ref(), &self.dirs, key, version, &alt, progress)?;
+            item = library::ensure(
+                self.http.as_ref(),
+                &self.dirs,
+                key,
+                version,
+                &alt,
+                progress,
+                &self.cancel,
+            )?;
             v.asset = alt;
         }
         Ok(item)
@@ -929,6 +962,7 @@ impl Engine {
         progress: Progress,
     ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
+        self.cancel.check()?;
         // A large download that will not fit stops here, not halfway through unpacking.
         let bytes = self.download_bytes(catalog, steps);
         if bytes > crate::archive::LARGE_DOWNLOAD_BYTES
@@ -937,32 +971,79 @@ impl Engine {
         {
             return Err(Error::DiskFull);
         }
-        // Download and verify everything before touching the build.
+        // Download and verify everything before touching the build. The downloads run side by side
+        // (a mod with helpers, or a shared list, all come in at once); the results are matched back
+        // to the steps in order, and a helper that does not come in is no reason to leave its mod out.
         let mut items: BTreeMap<String, (Item, ModVersion)> = BTreeMap::new();
         let mut failed: Vec<&PlannedMod> = vec![];
-        for s in steps
-            .iter()
-            .filter(|s| matches!(s.action, Action::Install | Action::Update))
-        {
+        // Resolve every step's entry and version first: a step that is not in the catalog aborts the
+        // whole apply, exactly as before, and before anything is downloaded.
+        let mut to_fetch: Vec<(usize, ModVersion)> = Vec::new();
+        for (i, s) in steps.iter().enumerate() {
+            if !matches!(s.action, Action::Install | Action::Update) {
+                continue;
+            }
             let cm = catalog
                 .get(&s.key)
                 .ok_or_else(|| Error::NotFound(s.key.clone()))?;
-            let mut v = cm
+            let v = cm
                 .entry
                 .version(&s.version)
                 .ok_or_else(|| Error::NotFound(format!("{} {}", s.key, s.version)))?
                 .clone();
-            let item = match self.fetch_placeable(&s.key, &s.version, &mut v, progress) {
-                Ok(i) => i,
-                // An extension that does not come in is no reason to leave the mod itself out.
-                Err(_) if s.extension_of.is_some() => {
-                    failed.push(s);
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            items.insert(s.key.clone(), (item, v));
+            to_fetch.push((i, v));
         }
+        // One progress slot per download. When every asset size is known the slots are summed into a
+        // single aggregate (done, total); any unknown size falls back to each download's own numbers.
+        let sizes: Vec<u64> = to_fetch.iter().map(|(_, v)| v.asset.size).collect();
+        let done: Vec<AtomicU64> = (0..to_fetch.len()).map(|_| AtomicU64::new(0)).collect();
+        let results: Vec<(usize, Result<(Item, ModVersion)>)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = to_fetch
+                .iter()
+                .enumerate()
+                .map(|(slot, (i, v))| {
+                    let done = &done;
+                    let sizes = &sizes;
+                    sc.spawn(move || {
+                        let s = &steps[*i];
+                        let mut v = v.clone();
+                        let per = move |d: u64, t: Option<u64>| {
+                            // `slot` is this download's place in `done`/`sizes`; `i` is the step.
+                            done[slot].store(d, Ordering::Relaxed);
+                            let now: Vec<u64> =
+                                done.iter().map(|x| x.load(Ordering::Relaxed)).collect();
+                            match aggregate_progress(&now, sizes) {
+                                Some((sum_done, sum_total)) => progress(sum_done, Some(sum_total)),
+                                None => progress(d, t),
+                            }
+                        };
+                        // Two steps naming the same key+version are serialised by `version_lock`
+                        // inside `fetch_placeable`.
+                        (
+                            *i,
+                            self.fetch_placeable(&s.key, &s.version, &mut v, &per)
+                                .map(|item| (item, v)),
+                        )
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        });
+        for (i, r) in results {
+            let s = &steps[i];
+            match r {
+                Ok((item, v)) => {
+                    items.insert(s.key.clone(), (item, v));
+                }
+                // An extension that does not come in is no reason to leave the mod itself out.
+                Err(_) if s.extension_of.is_some() => failed.push(s),
+                Err(e) => return Err(e),
+            }
+        }
+        self.cancel.check()?;
 
         let mut report = Report {
             extensions_failed: failed.iter().map(|s| s.name.clone()).collect(),
@@ -2022,6 +2103,7 @@ impl Engine {
         progress: Progress,
     ) -> Result<Report> {
         let (roots, mut state) = self.prepare(t)?;
+        self.cancel.check()?;
         let m = state
             .mods
             .get(key)
@@ -2044,10 +2126,12 @@ impl Engine {
                     &m.version,
                     &v.asset,
                     progress,
+                    &self.cancel,
                 )?
             }
         };
         let mut report = Report::default();
+        self.cancel.check()?;
         let mut tx = Tx::begin(&self.dirs, &t.install.id, "fix")?;
         let mut updated = m.clone();
         let disabled = disabled_files(&state);
@@ -3685,5 +3769,26 @@ mod startup_perf_tests {
             on_a
         );
         assert_same(&dirs, &state, &roots);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aggregate_progress;
+
+    #[test]
+    fn aggregate_progress_sums_known_totals() {
+        assert_eq!(aggregate_progress(&[0, 0], &[10, 20]), Some((0, 30)));
+        assert_eq!(aggregate_progress(&[10, 5], &[10, 20]), Some((15, 30)));
+        assert_eq!(aggregate_progress(&[10, 20], &[10, 20]), Some((30, 30)));
+    }
+
+    #[test]
+    fn aggregate_progress_falls_back_on_unknown_or_mismatched_totals() {
+        // An unknown total (zero) means the aggregate cannot be computed.
+        assert_eq!(aggregate_progress(&[10, 0], &[10, 0]), None);
+        assert_eq!(aggregate_progress(&[0], &[0]), None);
+        // A slot/total mismatch is refused rather than summed wrongly.
+        assert_eq!(aggregate_progress(&[1, 2], &[10]), None);
     }
 }

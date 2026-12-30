@@ -33,6 +33,8 @@ pub enum Error {
     GithubLimit(String),
     #[error("the disk is full")]
     DiskFull,
+    #[error("cancelled")]
+    Cancelled,
     #[error("no permission to write to {0}")]
     ReadOnly(PathBuf),
     #[error("folder not found: {0}")]
@@ -69,6 +71,7 @@ impl Error {
             Error::NotAMod(_) => "not_a_mod",
             Error::GithubLimit(_) => "github_limit",
             Error::DiskFull => "disk_full",
+            Error::Cancelled => "cancelled",
             Error::ReadOnly(_) => "read_only",
             Error::FolderMissing(_) => "folder_missing",
             Error::Other(_) | Error::Json { .. } => "other",
