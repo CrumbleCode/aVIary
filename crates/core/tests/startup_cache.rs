@@ -165,7 +165,14 @@ fn check_toggle_seeding() {
     let dirs = DataDirs::new(tmp.0.join("home"));
     let roots = install.roots(&build);
     let rel = "toggle-mod/f.dll";
-    let path = roots.mods.join(rel);
+    // Resolve through the TokenPath like the engine does. On Windows that path uses `\` separators,
+    // while `roots.mods.join("toggle-mod/f.dll")` would keep the `/` and give a different lowercased
+    // cache key than the engine writes.
+    let file = TokenPath {
+        root: RootToken::Mods,
+        rel: rel.into(),
+    };
+    let path = file.resolve(&roots);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let content = b"verified content";
     fs::write(&path, content).unwrap();
@@ -183,10 +190,7 @@ fn check_toggle_seeding() {
             enabled: true,
             kind: ModKind::Mod,
             files: vec![FileRecord {
-                path: TokenPath {
-                    root: RootToken::Mods,
-                    rel: rel.into(),
-                },
+                path: file,
                 from: rel.into(),
                 sha256: sha,
                 size: content.len() as u64,
