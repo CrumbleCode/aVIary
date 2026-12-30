@@ -21,3 +21,22 @@ export function useFlow(): FlowApi {
   if (!f) throw new Error('useFlow outside FlowProvider')
   return f
 }
+
+/** Key under which a hand-placed file is tracked while its toggle is in flight. */
+export function foreignToggleKey(path: string): string {
+  return `file:${path}`
+}
+
+export interface FlowToggles {
+  /** Mod keys (and `file:<path>` for hand-placed files) with a toggle in flight. */
+  pending: ReadonlySet<string>
+  setForeignEnabled: (path: string, enabled: boolean) => void
+}
+
+export const ToggleCtx = createContext<FlowToggles | null>(null)
+
+export function useToggles(): FlowToggles {
+  const v = useContext(ToggleCtx)
+  if (!v) throw new Error('useToggles outside FlowProvider')
+  return v
+}
