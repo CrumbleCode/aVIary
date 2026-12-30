@@ -10,8 +10,8 @@ import { ModLists } from '../components/ModLists'
 import { AddMod } from '../components/AddMod'
 import { LOCAL, addedMods, type Added } from '../addMod'
 import { useFolderDrop } from '../hooks/drop'
-import { useFlow } from '../flow/context'
-import { keys, modStatus, useCatalog, useInstalled, useSources, useRefresh } from '../hooks/data'
+import { foreignToggleKey, useFlow, useToggles } from '../flow/context'
+import { keys, modStatus, useCatalog, useInstalled, useSources } from '../hooks/data'
 import { replacements } from '../replaced'
 import { takeovers } from '../takeover'
 import { filterAdded, filterForeign, filterInstalled, normalizeQuery } from '../mymodsFilter'
@@ -33,7 +33,7 @@ export function MyMods({
   const installed = useInstalled()
   const catalog = useCatalog()
   const flow = useFlow()
-  const refresh = useRefresh()
+  const toggles = useToggles()
   const qc = useQueryClient()
   const sources = useSources()
   const [menu, setMenu] = useState<string | null>(null)
@@ -265,6 +265,7 @@ export function MyMods({
           {shownMods.map((m) => {
             const c = catalogMod(m)
             const next = successors.get(m.key)
+            const busy = toggles.pending.has(m.key)
             return (
               <li key={m.key} className={m.enabled ? 'mod-row' : 'mod-row off'}>
                 <div className="row-thumb">
@@ -305,7 +306,14 @@ export function MyMods({
                     {t('mymods.ownInstaller')}
                   </span>
                 ) : (
-                  <Toggle checked={m.enabled} label={m.name} onChange={(on) => flow.setEnabled(m.key, m.name, on)} />
+                  <Toggle
+                    checked={m.enabled}
+                    label={m.name}
+                    busy={busy}
+                    onChange={(on) => {
+                      if (!toggles.pending.has(m.key)) flow.setEnabled(m.key, m.name, on)
+                    }}
+                  />
                 )}
                 <div className="menu-wrap">
                   <button type="button" className="btn-icon" aria-label={t('mymods.menu')} aria-expanded={menu === m.key} onClick={() => setMenu(menu === m.key ? null : m.key)}>
@@ -432,9 +440,11 @@ export function MyMods({
             ) : null
           })()}
           <ul className="mod-list">
-            {shownForeign.map((f) => (
+            {shownForeign.map((f) => {
+              const busy = toggles.pending.has(foreignToggleKey(f.path))
+              return (
               <li key={f.path} className={f.enabled ? 'mod-row' : 'mod-row off'}>
-                
+
                 <div className="mod-row-main static">
                   <strong>{f.name}</strong>
                   <span className="path">
@@ -451,17 +461,17 @@ export function MyMods({
                 <Toggle
                   checked={f.enabled}
                   label={f.name}
+                  busy={busy}
                   onChange={(on) => {
+                    if (toggles.pending.has(foreignToggleKey(f.path))) return
                     const host = on && f.off_for ? Object.values(data.state.mods).find((m) => m.name === f.off_for) : undefined
                     if (host) return flow.ownOffFor(f.name, host.key, host.name)
-                    void api
-                      .setForeignEnabled(f.path, on)
-                      .then(() => refresh())
-                      .catch((e) => flow.run('', () => Promise.reject(e)))
+                    toggles.setForeignEnabled(f.path, on)
                   }}
                 />
               </li>
-            ))}
+              )
+            })}
           </ul>
         </section>
       )}
