@@ -21,7 +21,7 @@
 - Shows manually placed mod files and lets you turn them on and off.
 - Mods that are not in the list can be added on My mods, from a GitHub link or a file (.zip, .asi, .dll, .luau); other mod lists can be added in Settings. Both are marked as not reviewed.
 - Can read Americas Launcher settings (asks first, read only).
-- English, Dutch and partly Russian.
+- English and Dutch; machine-translated German, Spanish, French, Brazilian Portuguese, Polish, Simplified Chinese and Japanese; partly Russian.
 
 ## Safety
 
