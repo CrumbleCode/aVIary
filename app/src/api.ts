@@ -386,7 +386,7 @@ export const api = {
     invoke<Report>('set_enabled', { key, enabled, cascade, disableFirst }),
   updateMod: (key: string, version?: string) => invoke<Report>('update_mod', { key, version: version ?? null }),
   /** Fetches the next update's files into the library while another one is being placed. */
-  prefetchMod: (key: string) => invoke<null>('prefetch_mod', { key }),
+  prefetchMod: (key: string, version?: string) => invoke<null>('prefetch_mod', { key, version: version ?? null }),
   refreshInstalled: () => invoke<Report>('refresh_installed'),
   previousVersion: (key: string) => invoke<string | null>('previous_version', { key }),
   uninstall: (key: string, cascade = false) => invoke<Report>('uninstall', { key, cascade }),
@@ -425,6 +425,7 @@ export const api = {
   extraPlan: (key: string, id: string) => invoke<ExtraPlan>('extra_plan', { key, id }),
   installExtra: (key: string, id: string) => invoke<void>('install_extra', { key, id }),
   cancelExtra: () => invoke<void>('cancel_extra'),
+  cancelJob: () => invoke<null>('cancel_job'),
   removeExtra: (key: string, id: string) => invoke<void>('remove_extra', { key, id }),
   setForeignEnabled: (path: string, enabled: boolean) => invoke<void>('set_foreign_enabled', { path, enabled }),
   safeMode: (on: boolean) => invoke<void>('safe_mode', { on }),

@@ -5,14 +5,14 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use aviary_core::catalog::{Catalog, CatalogMod, Trust, default_builds};
 use aviary_core::config::{Install, Origin};
 use aviary_core::crypto::sha256_file;
 use aviary_core::engine::{Action, Engine, PlanWarning, ProblemKind, ProcessProbe, Target};
 use aviary_core::model::*;
-use aviary_core::net::{Net, file_url};
+use aviary_core::net::{Cancel, Net, file_url};
 use aviary_core::paths::DataDirs;
 
 struct FakeProbe(AtomicBool);
@@ -764,6 +764,84 @@ fn fetching_ahead_and_installing_the_same_mod_download_it_once() {
     });
     let read = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!((read(&http.most), read(&http.downloads)), (1, 1));
+}
+
+#[test]
+fn the_downloads_for_one_apply_run_side_by_side() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let http = Arc::new(SlowHttp {
+        inner: w.engine.http.clone(),
+        busy: Default::default(),
+        most: Default::default(),
+        downloads: Default::default(),
+    });
+    let engine = Engine::new(w.engine.dirs.clone(), http.clone(), w.engine.probe.clone());
+    // Installing a mod that needs a helper is one apply with two install steps.
+    let plan = engine
+        .plan_install(t, &w.catalog, "open-all-interiors", None)
+        .unwrap();
+    let to_fetch = plan
+        .steps
+        .iter()
+        .filter(|s| matches!(s.action, Action::Install | Action::Update))
+        .count();
+    assert_eq!(to_fetch, 2);
+    engine
+        .apply(t, &w.catalog, &plan.steps, &[], &noop)
+        .unwrap();
+    let read = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(read(&http.most), 2, "both downloads should run at once");
+    // Both mods actually landed.
+    let state = engine.state(t).unwrap();
+    assert!(state.mods.contains_key("vise"));
+    assert!(state.mods.contains_key("open-all-interiors"));
+}
+
+/// A step that downloads nothing ("Enable vise") before a step that downloads: the progress
+/// callback indexes one slot per download, so the step position must not be used as the slot.
+#[test]
+fn progress_of_a_download_after_a_step_without_one_stays_in_its_slot() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    // Install the framework, then switch it off: installing the mod that needs it starts with
+    // an Enable step and has one download after it.
+    let plan = w.engine.plan_install(t, &w.catalog, "vise", None).unwrap();
+    w.engine
+        .apply(t, &w.catalog, &plan.steps, &[], &noop)
+        .unwrap();
+    w.engine.set_enabled(t, "vise", false, false, &[]).unwrap();
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "open-all-interiors", None)
+        .unwrap();
+    let actions: Vec<Action> = plan.steps.iter().map(|s| s.action).collect();
+    assert_eq!(actions, vec![Action::Enable, Action::Install]);
+
+    // The real file:// download reports progress per chunk.
+    let calls = AtomicUsize::new(0);
+    let progress = |d: u64, total: Option<u64>| {
+        assert!(
+            total.is_none_or(|t| d <= t),
+            "done {d} is within the total {total:?}"
+        );
+        calls.fetch_add(1, Ordering::SeqCst);
+    };
+    w.engine
+        .apply(t, &w.catalog, &plan.steps, &[], &progress)
+        .unwrap();
+    assert!(calls.load(Ordering::SeqCst) > 0, "progress was reported");
+    let state = w.engine.state(t).unwrap();
+    assert!(state.mods.get("vise").is_some_and(|m| m.enabled));
+    assert!(state.mods.contains_key("open-all-interiors"));
 }
 
 #[test]
@@ -2202,5 +2280,72 @@ fn what_takes_the_place_of_mods_keeps_the_players_choices() {
         w.engine
             .update(t, &w.catalog, "homes-2", None, &noop)
             .is_err()
+    );
+}
+
+#[test]
+fn apply_with_a_cancelled_engine_touches_nothing() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let before = snapshot(&w.builds_dir());
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "camera", None)
+        .unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let engine = Engine::new(
+        w.engine.dirs.clone(),
+        w.engine.http.clone(),
+        w.engine.probe.clone(),
+    )
+    .with_cancel(cancel);
+    let err = engine
+        .apply(t, &w.catalog, &plan.steps, &[], &noop)
+        .unwrap_err();
+    assert_eq!(err.kind(), "cancelled");
+    assert_eq!(
+        snapshot(&w.builds_dir()),
+        before,
+        "the build folder is untouched"
+    );
+}
+
+/// `fix` with a cancel already tripped leaves the build alone, also when there is nothing to
+/// download (the file is in the library) and only placing work remains.
+#[test]
+fn fix_with_a_cancelled_engine_touches_nothing() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let placed = t.roots().mods.join("camera.asi");
+    assert!(placed.is_file());
+    fs::remove_file(&placed).unwrap();
+    let before = snapshot(&w.builds_dir());
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let engine = Engine::new(
+        w.engine.dirs.clone(),
+        w.engine.http.clone(),
+        w.engine.probe.clone(),
+    )
+    .with_cancel(cancel);
+    let err = engine.fix(t, &w.catalog, "camera", &noop).unwrap_err();
+    assert_eq!(err.kind(), "cancelled");
+    assert!(!placed.exists(), "the missing file must not have come back");
+    assert_eq!(
+        snapshot(&w.builds_dir()),
+        before,
+        "the build folder is untouched"
     );
 }

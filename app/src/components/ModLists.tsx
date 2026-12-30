@@ -282,7 +282,11 @@ function ImportDialog({
         cur = await api.importPreview(code)
       }
       const chosen = cur.items.filter((_, i) => keep.includes(i))
-      for (const item of chosen.filter((i) => i.status === 'install' && i.key)) {
+      const installs = chosen.filter((i) => i.status === 'install' && i.key)
+      for (const [i, item] of installs.entries()) {
+        // The next mod's files are fetched while this one is being placed.
+        const next = installs[i + 1]
+        if (next?.key) void api.prefetchMod(next.key, next.version || undefined).catch(() => {})
         let plan
         try {
           plan = await api.planInstall(item.key!, item.version || undefined)
