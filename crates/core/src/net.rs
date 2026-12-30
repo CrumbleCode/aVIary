@@ -166,11 +166,11 @@ impl Http for Net {
                     (Box::new(resp), total, 0)
                 }
             };
-        if total.is_some_and(|t| t > max_bytes) {
-            return Err(Error::UnsafeArchive(format!(
-                "download is larger than {} MB",
-                max_bytes >> 20
-            )));
+        if let Some(actual) = total.filter(|t| *t > max_bytes) {
+            return Err(Error::TooLarge {
+                max: max_bytes,
+                actual,
+            });
         }
         let mut out = if have > 0 {
             fs::OpenOptions::new()
@@ -191,10 +191,10 @@ impl Http for Net {
             }
             done += n as u64;
             if done > max_bytes {
-                return Err(Error::UnsafeArchive(format!(
-                    "download is larger than {} MB",
-                    max_bytes >> 20
-                )));
+                return Err(Error::TooLarge {
+                    max: max_bytes,
+                    actual: done,
+                });
             }
             out.write_all(&buf[..n])
                 .ctx(|| format!("writing {}", dest.display()))?;

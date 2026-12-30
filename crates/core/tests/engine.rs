@@ -1106,7 +1106,7 @@ fn bad_hash_is_refused_before_extracting() {
         .engine
         .install(t, &w.catalog, "camera", None, &noop)
         .unwrap_err();
-    assert_eq!(err.kind(), "download_corrupt");
+    assert_eq!(err.kind(), "download_changed");
     assert!(!w.install.exe_dir().join("mods").exists());
 }
 
