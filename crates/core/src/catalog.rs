@@ -472,7 +472,8 @@ pub fn look_up(
         .ok_or_else(|| Error::NotFound(source.name.clone()))
 }
 
-fn merge_builds(builds: &mut Vec<BuildDef>, newer: Vec<BuildDef>) {
+/// Puts the builds of a list over the ones there are.
+pub(crate) fn merge_builds(builds: &mut Vec<BuildDef>, newer: Vec<BuildDef>) {
     for b in newer {
         if let Some(existing) = builds.iter_mut().find(|x| x.id == b.id) {
             // An older list may not know a build's family yet; keep the one we have.
