@@ -207,6 +207,9 @@
   "mymods": {
     "title": "Mijn mods",
     "empty": "Nog geen mods. Kijk eens bij Ontdekken.",
+    "search": "Zoek in Mijn mods",
+    "noResults": "Geen resultaten voor \"{{query}}\"",
+    "clearSearch": "Zoekopdracht wissen",
     "updateAll": "Alles bijwerken",
     "updating": "{{name}} bijwerken ({{n}} van {{total}})",
     "updateAvailable": "Update beschikbaar",
