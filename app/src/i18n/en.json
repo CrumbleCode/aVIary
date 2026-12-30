@@ -356,6 +356,7 @@
     "game_running_named": "Your game is still open ({{names}}). Close it first, the launcher too, then try again.",
     "network": "We can't fetch the mod list right now. Your installed mods keep working.",
     "download_corrupt": "The download was damaged or has changed. Nothing was installed.",
+    "download_changed": "This mod's file is not the one that was checked. Its maker has probably replaced it. Nothing was installed. Refresh the mod list in Discover, or try again later.",
     "bad_signature": "We couldn't verify the mod list, so we're not using it.",
     "unsafe_archive": "This mod's files look unsafe, so we didn't install it.",
     "conflict": "This mod can't be on together with another mod.",

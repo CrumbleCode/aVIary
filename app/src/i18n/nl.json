@@ -356,6 +356,7 @@
     "game_running_named": "Je spel staat nog open ({{names}}). Sluit het eerst, ook de launcher, en probeer dan opnieuw.",
     "network": "We kunnen de modlijst nu niet ophalen. Je geïnstalleerde mods blijven gewoon werken.",
     "download_corrupt": "De download was beschadigd of is veranderd. Er is niets geïnstalleerd.",
+    "download_changed": "Het bestand van deze mod is niet het bestand dat gecontroleerd is. Waarschijnlijk heeft de maker het vervangen. Er is niets geïnstalleerd. Vernieuw de modlijst bij Ontdekken, of probeer het later opnieuw.",
     "bad_signature": "We konden de modlijst niet controleren, dus gebruiken we hem niet.",
     "unsafe_archive": "De bestanden van deze mod zien er onveilig uit, dus we hebben hem niet geïnstalleerd.",
     "conflict": "Deze mod kan niet samen met een andere mod aan staan.",

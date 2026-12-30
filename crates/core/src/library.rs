@@ -115,7 +115,23 @@ pub fn ensure(
     let mut tried_fresh = false;
     let actual = loop {
         let resumed = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
-        download_with_fallback(http, &asset.url, &part, max, progress)?;
+        match download_with_fallback(http, &asset.url, &part, max, progress) {
+            Ok(()) => {}
+            // More bytes than the file that was checked has: its maker put another one behind the
+            // same link. That is a changed download, not an unsafe one.
+            Err(Error::TooLarge { actual, .. }) if asset.size > 0 => {
+                let _ = fs::remove_file(&part);
+                if resumed && !tried_fresh {
+                    tried_fresh = true;
+                    continue;
+                }
+                return Err(Error::SizeMismatch {
+                    expected: asset.size,
+                    actual,
+                });
+            }
+            Err(e) => return Err(e),
+        }
         let actual_size = fs::metadata(&part)
             .ctx(|| part.display().to_string())?
             .len();
@@ -440,5 +456,30 @@ mod tests {
             2,
             "one fresh try after the mismatch"
         );
+    }
+
+    #[test]
+    fn a_file_its_maker_replaced_is_changed_not_unsafe() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(dir.path());
+        let checked = asset(
+            "https://example.test/a.zip",
+            &zip_bytes(&[("a.asi", b"old")]),
+        );
+        // The same link now gives a larger file.
+        let now = dir.path().join("new.zip");
+        fs::write(&now, zip_bytes(&[("a.asi", &[7u8; 4000]), ("b.asi", b"x")])).unwrap();
+        let asset = Asset {
+            url: crate::net::file_url(&now),
+            ..checked
+        };
+        let http = crate::net::Net::new().unwrap();
+        let err = match ensure(&http, &dirs, "demo", "1.0", &asset, &noop) {
+            Ok(_) => panic!("another file than the checked one must not go in"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::SizeMismatch { .. }), "{err}");
+        assert_eq!(err.kind(), "download_changed");
+        assert!(!dirs.downloads().join("demo-1.0.part").exists());
     }
 }
