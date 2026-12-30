@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
@@ -92,12 +93,43 @@ pub enum Recovery {
     RolledBack,
 }
 
+/// The journals of the changes this process is carrying out right now. Reading the installed mods also
+/// recovers unfinished changes, and that can happen while another thread installs: its journal is not
+/// left over from a crash, so `recover` must leave it alone.
+static LIVE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn live() -> MutexGuard<'static, Vec<PathBuf>> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps a journal in `LIVE` until the change is over, also when it fails.
+struct Live(PathBuf);
+
+impl Live {
+    fn claim(journal: &Path) -> Option<Self> {
+        let mut l = live();
+        if l.iter().any(|p| p == journal) {
+            return None;
+        }
+        l.push(journal.into());
+        Some(Self(journal.into()))
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        live().retain(|p| *p != self.0);
+    }
+}
+
 pub struct Tx<'a> {
     dirs: &'a DataDirs,
     j: Journal,
     path: PathBuf,
     steps: fs::File,
     done: bool,
+    /// Dropped last, after an undo.
+    _live: Live,
 }
 
 /// Debug builds only: `AVIARY_FAILPOINT=<n>` ends the process after step n, to test crash recovery.
@@ -115,10 +147,11 @@ impl<'a> Tx<'a> {
     /// Starts a change. Fails if an earlier change was never finished: call `recover` first.
     pub fn begin(dirs: &'a DataDirs, install_id: &str, op: &str) -> Result<Self> {
         let path = journal_path(dirs, install_id);
+        let unfinished =
+            || Error::Other("an earlier change was not finished; run repair first".into());
+        let live = Live::claim(&path).ok_or_else(unfinished)?;
         if path.exists() {
-            return Err(Error::Other(
-                "an earlier change was not finished; run repair first".into(),
-            ));
+            return Err(unfinished());
         }
         let id = format!(
             "{}-{:08x}",
@@ -146,6 +179,7 @@ impl<'a> Tx<'a> {
             path,
             steps,
             done: false,
+            _live: live,
         };
         tx.persist()?;
         Ok(tx)
@@ -358,9 +392,15 @@ fn undo(j: &Journal) -> Result<()> {
     Ok(())
 }
 
-/// Finishes or undoes an unfinished change for one install. `None` when there was nothing to do.
+/// Finishes or undoes an unfinished change for one install. `None` when there was nothing to do, also
+/// when the change is not left over but still being carried out by this process.
 pub fn recover(dirs: &DataDirs, install_id: &str) -> Result<Option<Recovery>> {
     let p = journal_path(dirs, install_id);
+    // Held until the end, so no change starts halfway through a recovery.
+    let live = live();
+    if live.contains(&p) {
+        return Ok(None);
+    }
     let bytes = match fs::read(&p) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -456,6 +496,7 @@ mod tests {
             }
             // Simulate a crash: the transaction is never dropped normally.
             std::mem::forget(tx);
+            live().retain(|p| *p != journal_path(&dirs, "i1"));
         }
         // The header holds no steps; they are all in the steps file.
         let header: Journal =
@@ -474,6 +515,31 @@ mod tests {
         assert!(!game.join("mods").exists());
         assert!(!journal_path(&dirs, "i1").exists());
         assert!(!steps_path(&dirs, "i1").exists());
+    }
+
+    #[test]
+    fn recover_leaves_a_running_change_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::new(t.path().join("home"));
+        let src = t.path().join("a");
+        let (b, c) = (t.path().join("b"), t.path().join("c"));
+        fs::write(&src, b"a").unwrap();
+        let mut tx = Tx::begin(&dirs, "i1", "test").unwrap();
+        tx.copy(&src, &b).unwrap();
+        // Another thread reads the installed mods halfway.
+        std::thread::scope(|s| {
+            let seen = s.spawn(|| recover(&dirs, "i1").unwrap()).join().unwrap();
+            assert_eq!(seen, None);
+        });
+        assert!(b.exists());
+        assert!(Tx::begin(&dirs, "i1", "second").is_err());
+        tx.copy(&src, &c).unwrap();
+        tx.commit(&InstallState::new("i1")).unwrap();
+        assert!(b.exists() && c.exists());
+        assert!(!journal_path(&dirs, "i1").exists());
+        // The next change can start, and is live only as long as it runs.
+        drop(Tx::begin(&dirs, "i1", "next").unwrap());
+        assert!(!live().contains(&journal_path(&dirs, "i1")));
     }
 
     #[test]
