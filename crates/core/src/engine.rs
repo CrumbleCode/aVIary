@@ -2458,7 +2458,11 @@ impl Engine {
     pub fn play_target(&self, t: Target) -> Option<PathBuf> {
         let play = t.build.play.as_ref()?;
         let roots = t.roots();
-        let p = crate::paths::expand_build_template(&play.path, &roots.exe, &roots.root);
+        let at = |p: &str| crate::paths::expand_build_template(p, &roots.exe, &roots.root);
+        if play.unless.as_deref().is_some_and(|p| at(p).is_file()) {
+            return None;
+        }
+        let p = at(&play.path);
         if p.is_file() {
             return Some(p);
         }

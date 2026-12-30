@@ -276,6 +276,11 @@
       "processes": [
         "suspect-native.exe"
       ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/suspect-native.exe",
+        "unless": "{root}/../launcher/config.json"
+      },
       "detect": {
         "files_near_exe": [
           "suspect_native.dll"

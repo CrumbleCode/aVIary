@@ -477,8 +477,11 @@ fn merge_builds(builds: &mut Vec<BuildDef>, newer: Vec<BuildDef>) {
         if let Some(existing) = builds.iter_mut().find(|x| x.id == b.id) {
             // An older list may not know a build's family yet; keep the one we have.
             let family = existing.family.take();
+            // Nor how to start it.
+            let play = existing.play.take();
             *existing = BuildDef {
                 family: b.family.clone().or(family),
+                play: b.play.clone().or(play),
                 ..b
             };
         } else {
@@ -829,6 +832,21 @@ pub fn write_signed_index(index: &Index, secret_key: &str, out_dir: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_without_a_starter_keeps_the_built_in_one() {
+        let mut builds = default_builds();
+        let at = |b: &[BuildDef]| {
+            let b = b.iter().find(|b| b.id == "suspect-native").unwrap();
+            b.play.clone()
+        };
+        let known = at(&builds);
+        assert!(known.is_some());
+        let mut newer = builds.clone();
+        newer.iter_mut().for_each(|b| b.play = None);
+        merge_builds(&mut builds, newer);
+        assert_eq!(at(&builds), known);
+    }
     use crate::model::Claims;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
