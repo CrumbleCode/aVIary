@@ -706,6 +706,37 @@ mod tests {
     }
 
     #[test]
+    fn play_starts_suspect_native_unless_its_launcher_manages_it() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("Suspect/native");
+        fs::create_dir_all(root.join("native")).unwrap();
+        for f in [
+            "suspect-native.exe",
+            "native/suspect-native.exe",
+            "native/suspect_native.dll",
+        ] {
+            fs::write(root.join(f), b"x").unwrap();
+        }
+        let mut s = Session::open_at(
+            t.path().join("home"),
+            Arc::new(Net::new().unwrap()),
+            Arc::new(SystemProbe),
+        )
+        .unwrap();
+        let builds = s.builds_offline();
+        let d = detect::identify(&root.join("native/suspect-native.exe"), &builds).unwrap();
+        assert_eq!(d.build_id, "suspect-native");
+        s.add_detected(&d, Origin::Manual, None, None);
+        let play = || s.play_target(s.target(&builds, None).unwrap());
+        // The starter, not the program it made: that one does not start by itself.
+        assert_eq!(play(), Some(root.join("suspect-native.exe")));
+        let launcher = t.path().join("Suspect/launcher");
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(launcher.join("config.json"), b"{}").unwrap();
+        assert_eq!(play(), None);
+    }
+
+    #[test]
     fn play_opens_americas_launcher_only_for_its_own_builds() {
         let t = tempfile::tempdir().unwrap();
         let exe = t.path().join("darner.exe");

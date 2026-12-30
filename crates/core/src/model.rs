@@ -63,6 +63,10 @@ pub struct PlayDef {
     /// `file`: open the file at `path` (a launcher or a script next to the build).
     pub kind: String,
     pub path: String,
+    /// Not when this file is there: the build's own launcher manages this copy and starts it with
+    /// settings and saves of its own, which a start of `path` would not find.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless: Option<String>,
 }
 
 /// The folder a native build generates its game program into.
