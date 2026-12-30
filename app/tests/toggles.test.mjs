@@ -161,6 +161,21 @@ test('fields other than the toggle are kept untouched', () => {
   assert.ok(change.mods.length > 0)
 })
 
+test('switching a mod off clears off_for, on it and on its cascaded dependents', () => {
+  const prev = installed([
+    mod('base', { off_for: 'other' }),
+    mod('dep', { requires: ['base'], off_for: 'x' }),
+  ])
+  const { next, change } = optimisticToggle(prev, 'base', false, true)
+  assert.equal(byKey(next, 'base').off_for, undefined)
+  assert.equal(byKey(next, 'dep').off_for, undefined)
+  assert.ok(change.mods.some((c) => c.key === 'base' && c.field === 'off_for' && c.before === 'other' && c.after === undefined))
+  const rolled = rollbackToggle(next, change)
+  assert.equal(byKey(rolled, 'base').off_for, 'other')
+  assert.equal(byKey(rolled, 'dep').off_for, 'x')
+  assert.equal(byKey(rolled, 'base').enabled, true)
+})
+
 test('rollback puts back only fields that still hold the optimistic value', () => {
   const prev = installed(
     [mod('provider', { enabled: false, provides: [{ key: 'helper', version: '2', files: ['{mods}/ViceHook.dll'] }] }), mod('helper')],

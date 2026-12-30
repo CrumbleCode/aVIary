@@ -171,12 +171,15 @@ export function optimisticToggle(prev: ToggleInstalled, key: string, enabled: bo
     return { next, change: diffToggle(prev, next) }
   }
 
-  // Switching off clears an extension's "off because of" mark; off_for stays as it was.
-  edit(key, { enabled: false, off_with: undefined })
+  // Switching off clears the "off because of" marks as the engine's toggle() does: off_with, and
+  // off_for too (a helper switched off for another mod's copy no longer carries that mark once it
+  // is switched by hand). Settle-driven host moves are left to the reconcile refetch.
+  edit(key, { enabled: false, off_for: undefined, off_with: undefined })
   if (cascade) {
     for (const d of dependentsOf(prev.state.mods, key, true)) {
       edit(d.key, {
         enabled: false,
+        off_for: undefined,
         off_with: (me.extensions ?? []).includes(d.key) ? key : undefined,
       })
     }

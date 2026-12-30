@@ -1,3 +1,5 @@
+import { LoaderCircle } from 'lucide-react'
+
 /** A large on/off switch with a proper label for screen readers. */
 export function Toggle({
   checked,
@@ -24,7 +26,7 @@ export function Toggle({
       disabled={disabled || busy}
       onClick={() => onChange(!checked)}
     >
-      <span className="toggle-knob" />
+      <span className="toggle-knob">{busy && <LoaderCircle size={12} strokeWidth={3} className="spin" aria-hidden="true" />}</span>
     </button>
   )
 }

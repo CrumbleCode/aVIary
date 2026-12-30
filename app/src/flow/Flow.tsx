@@ -97,6 +97,25 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [t, lang, movedNotes],
   )
 
+  /**
+   * Waits for the refetch of the installed list that `refresh` started. With `cancelRefetch` off
+   * it joins the request already in flight instead of starting a second one. Always settles: a
+   * failed or stuck request must not keep a toggle busy or lock it.
+   */
+  const awaitInstalled = useCallback(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        qc.invalidateQueries({ queryKey: keys.installed }, { cancelRefetch: false }).catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 15_000)
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [qc])
+
   /** Runs one backend action with a waiting dialog; errors get a "Try again". */
   const exec = useCallback(
     async <T,>(label: string, action: () => Promise<T>, retry: () => void): Promise<T | undefined> => {
@@ -305,6 +324,14 @@ export function FlowProvider({ children }: { children: ReactNode }) {
         if (pendingRef.current.has(key)) return
         const go = (cascade: boolean) => {
           void (async () => {
+            // Drop any installed fetch still in flight (a mount or another action's refresh): its
+            // answer is from before this toggle and would otherwise land on top of the optimistic
+            // write and flip the switch back for a moment.
+            try {
+              await qc.cancelQueries({ queryKey: keys.installed })
+            } catch {
+              // Nothing to do: the optimistic write and the reconcile refetch below still run.
+            }
             const snapshot: ToggleInstalled | undefined = qc.getQueryData<Installed>(keys.installed)
             const optimistic = snapshot ? optimisticToggle(snapshot, key, enabled, cascade) : null
             const pendingKeys = [
@@ -315,6 +342,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
             markPending(pendingKeys)
             if (optimistic) qc.setQueryData(keys.installed, optimistic.next)
             let r: Report | undefined
+            let retried = false
             try {
               r = await exec(
                 t('common.loading'),
@@ -326,10 +354,19 @@ export function FlowProvider({ children }: { children: ReactNode }) {
                     }
                     throw e
                   }),
-                () => go(cascade),
+                () => {
+                  // Retry is offered while this attempt is still waiting on the refetch; free this
+                  // attempt's keys (and only these) so the guard lets the new attempt through.
+                  retried = true
+                  clearPending(pendingKeys)
+                  go(cascade)
+                },
               )
+              // Keep the switch busy until the refreshed installed list has landed, so a late
+              // pre-toggle answer can never show through.
+              await awaitInstalled()
             } finally {
-              clearPending(pendingKeys)
+              if (!retried) clearPending(pendingKeys)
             }
             if (r && movedNotes(r).length) succeed(t('common.done'), r)
             else if (r) close()
@@ -395,30 +432,52 @@ export function FlowProvider({ children }: { children: ReactNode }) {
       }
       ask(key0, name0, enabled0)
     },
-    [exec, t, close, dependents, withSafety, movedNotes, succeed, installed.data, qc, markPending, clearPending],
+    [exec, t, close, dependents, withSafety, movedNotes, succeed, installed.data, qc, markPending, clearPending, awaitInstalled],
   )
 
   const setForeignEnabled = useCallback(
     function setForeign(path: string, enabled: boolean) {
       const pendingKey = foreignToggleKey(path)
       if (pendingRef.current.has(pendingKey)) return
-      const snapshot: ToggleInstalled | undefined = qc.getQueryData<Installed>(keys.installed)
-      const optimistic = snapshot ? optimisticForeign(snapshot, path, enabled) : null
-      markPending([pendingKey])
-      if (optimistic) qc.setQueryData(keys.installed, optimistic.next)
-      void api
-        .setForeignEnabled(path, enabled)
-        .then(() => refresh())
-        .catch((e) => {
-          if (optimistic) {
-            qc.setQueryData<Installed>(keys.installed, (cur) => (cur ? rollbackToggle(cur, optimistic.change) : cur))
-          }
-          refresh()
-          fail(e, () => setForeign(path, enabled))
-        })
-        .finally(() => clearPending([pendingKey]))
+      void (async () => {
+        try {
+          await qc.cancelQueries({ queryKey: keys.installed })
+        } catch {
+          // Nothing to do: the optimistic write and the reconcile refetch below still run.
+        }
+        if (pendingRef.current.has(pendingKey)) return
+        const snapshot: ToggleInstalled | undefined = qc.getQueryData<Installed>(keys.installed)
+        const optimistic = snapshot ? optimisticForeign(snapshot, path, enabled) : null
+        markPending([pendingKey])
+        if (optimistic) qc.setQueryData(keys.installed, optimistic.next)
+        let retried = false
+        void api
+          .setForeignEnabled(path, enabled)
+          .then(async () => {
+            refresh()
+            await awaitInstalled()
+          })
+          .catch(async (e) => {
+            if (optimistic) {
+              qc.setQueryData<Installed>(keys.installed, (cur) => (cur ? rollbackToggle(cur, optimistic.change) : cur))
+            }
+            refresh()
+            fail(e, () => {
+              // Retry is offered while this attempt is still waiting on the refetch; free this
+              // attempt's key (and only this key) so the guard lets the new attempt through.
+              retried = true
+              clearPending([pendingKey])
+              setForeign(path, enabled)
+            })
+            // Keep the switch busy until the refreshed list that shows the real state lands.
+            await awaitInstalled()
+          })
+          .finally(() => {
+            if (!retried) clearPending([pendingKey])
+          })
+      })()
     },
-    [qc, refresh, fail, markPending, clearPending],
+    [qc, refresh, fail, markPending, clearPending, awaitInstalled],
   )
 
   const update = useCallback(
