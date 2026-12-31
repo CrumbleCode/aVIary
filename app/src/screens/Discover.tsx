@@ -1,3 +1,4 @@
+import { normalizeQuery, search } from '../search'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -27,14 +28,14 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const [sort, setSort] = useState<Sort>('popular')
   const [refreshing, setRefreshing] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const q = useDeferredValue(query.trim().toLowerCase())
+  const q = useDeferredValue(normalizeQuery(query))
   const lang = i18n.language
   const buildId = installed.data?.build_id
   const favorites = useListedCounts()
 
   const { mods, hidden } = useMemo(() => {
     let hidden = 0
-    const list = (catalog.data?.mods ?? []).filter((m) => {
+    const listed = (catalog.data?.mods ?? []).filter((m) => {
       // Files from this computer are in My mods; there is nothing to discover about them.
       if (m.source_id === LOCAL) return false
       if (unavailable(modFit(m, buildId)) && !showAll) {
@@ -42,9 +43,11 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
         return false
       }
       if (cat !== 'all' && !m.entry.category.includes(cat)) return false
-      if (!q) return true
-      return [m.entry.name, m.entry.author, tr(m.entry.summary, lang), ...m.entry.category].join(' ').toLowerCase().includes(q)
+      return true
     })
+    // The id too: it stays the same when a mod gets another name.
+    const found = search(listed, q, (m) => [m.entry.name, m.entry.id], (m) => [m.entry.author, tr(m.entry.summary, lang), ...m.entry.category])
+    const list = [...found.keys()]
     const released = (m: CatalogMod) => latestVersion(m.entry)?.released ?? ''
     const created = (m: CatalogMod) => m.entry.repo_created ?? m.entry.versions.map((v) => v.released).sort()[0] ?? ''
     const rank = (m: CatalogMod) => {
@@ -53,6 +56,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
     }
     const sorted = list.sort((a, b) => {
       if (rank(a) !== rank(b)) return rank(a) - rank(b)
+      if (found.get(a) !== found.get(b)) return (found.get(b) ?? 0) - (found.get(a) ?? 0)
       const by = bySort(
         { name: a.entry.name, created: created(a), updated: released(a) },
         { name: b.entry.name, created: created(b), updated: released(b) },
