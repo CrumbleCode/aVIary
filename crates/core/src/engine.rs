@@ -2587,7 +2587,10 @@ fn resolve_copy(
     if m.enabled {
         if component_file(&f.path) && !on.exists() {
             let off = off_path(&on);
-            if off.is_file() && !off_taken_by_other(disabled, m, f, &off) && sha256_file(&off).is_ok_and(|hash| hash == f.sha256) {
+            if off.is_file()
+                && !off_taken_by_other(disabled, m, f, &off)
+                && sha256_file(&off).is_ok_and(|hash| hash == f.sha256)
+            {
                 return (off, None);
             }
         }
