@@ -13,7 +13,7 @@ import { setLanguage, resolveLanguage } from '../i18n'
 import { bytes } from '../bytes'
 import { isRepoLink } from '../addMod'
 
-export function Settings({ boot, onAddGame, onAddMod }: { boot: Boot; onAddGame: () => void; onAddMod: () => void }) {
+export function Settings({ boot, onAddGame, onAddMod, devMode, setDevMode }: { devMode:boolean; setDevMode:(on:boolean)=>void; boot: Boot; onAddGame: () => void; onAddMod: () => void }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const setBoot = (b: Boot) => {
@@ -36,6 +36,16 @@ export function Settings({ boot, onAddGame, onAddMod }: { boot: Boot; onAddGame:
     <div className="page settings">
       <h1>{t('settings.title')}</h1>
       {error && <ErrorBox error={error} compact />}
+
+      <section className="panel">
+        <div className="mod-row">
+          <div className="mod-row-main static">
+            <strong>Developer mode</strong>
+            <span className="muted small">Show Modder in the sidebar and check watched releases in the background.</span>
+          </div>
+          <Toggle label="Developer mode" checked={devMode} onChange={setDevMode}/>
+        </div>
+      </section>
 
       <section className="panel">
         <h2>{t('settings.games')}</h2>

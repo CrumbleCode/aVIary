@@ -43,3 +43,5 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Built-in build definitions (same format as the registry's `builds.json`).
 pub const DEFAULT_BUILDS: &str = include_str!("../data/builds.json");
+
+pub mod modder_debug;

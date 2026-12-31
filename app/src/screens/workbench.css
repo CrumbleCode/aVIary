@@ -1,0 +1,49 @@
+.workbench { display:grid; gap:14px; min-width:0 }
+.workbench .tools, .modder-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:10px 0 }
+.workbench summary { cursor:pointer; padding:14px 0; font-weight:600; color:var(--warning) }
+.workbench pre { max-height:270px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; user-select:text }
+.workbench [role=alert] { color:var(--danger) }
+.workbench .wb-mod.expanded { background:var(--surface-1); border:1px solid var(--accent); border-radius:var(--radius); overflow:hidden; min-width:0 }
+.workbench .wb-tree { position:relative; padding:2px 12px 8px 70px }
+.workbench .wb-tree::before { content:''; position:absolute; left:33px; top:0; bottom:20px; width:1px; background:var(--border-strong) }
+.workbench .wb-tree .wb-group { position:relative }
+.workbench .wb-tree .wb-group::before { content:''; position:absolute; left:-37px; width:27px; top:9px; height:1px; background:var(--border-strong) }
+.workbench .wb-tree .wb-group:has(.wb-support)::before { top:19px }
+.workbench .wb-tree .wb-group:last-child::after { content:''; position:absolute; left:-38px; width:3px; top:10px; bottom:0; background:var(--surface-1) }
+.workbench .wb-tree .wb-group:has(.wb-support)::after { top:20px }
+.workbench .wb-mod.expanded > .mod-row { border:0; border-radius:0; background:var(--accent-soft); border-bottom:1px solid var(--border) }
+.workbench .wb-body { padding:0 }
+.workbench .wb-body p { color:var(--text-2); font-size:13px; margin:0 }
+.workbench .component { flex-wrap:nowrap; overflow-wrap:anywhere }
+.workbench .component>:first-child { margin-right:auto; min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:left; color:var(--text-2) }
+.workbench .toggle { flex-shrink:0 }
+.modder-controls label { display:flex; align-items:center; gap:8px }
+
+.workbench .wb-actions { margin:12px 0 16px; gap:8px }
+.workbench .wb-actions button { display:inline-flex; gap:7px; align-items:center }
+.workbench .wb-actions .wb-remove { margin-left:auto; color:var(--danger) }
+.workbench .wb-label {  font-size:11px; color:var(--text-2) }
+.workbench .wb-file { padding:2px 0 2px 10px; margin:4px 0; background:transparent }
+.workbench .wb-file button:first-child { padding:4px; display:flex; gap:10px; align-items:center }
+.workbench .wb-file svg { color:var(--accent-text); flex-shrink:0 }
+.workbench .wb-file strong { display:block; color:var(--text) }
+.workbench .wb-file small { display:block; font-size:12px; font-weight:400 }
+.workbench .wb-debug { background:var(--bg); padding:0 12px 10px; border-radius:var(--radius-sm); margin:8px 12px 12px }
+.workbench .wb-debug .tools { justify-content:space-between }
+.workbench .wb-debug pre { margin-bottom:0 }
+
+.workbench .wb-Plugins { --category:var(--accent-text) }
+.workbench .wb-Scripts { --category:var(--info) }
+.workbench .wb-Other { --category:var(--warning) }
+.workbench .wb-label { display:flex; align-items:center; gap:8px; margin:14px 0 8px; color:var(--category); font-weight:700; font-size:12px; letter-spacing:.06em; text-transform:uppercase }
+.workbench .wb-label::after { content:''; flex:1; height:1px; background:var(--border-strong) }
+.workbench .wb-dot { background:var(--category); height:8px; width:8px; border-radius:50%; flex:none }
+.workbench .wb-group .wb-file svg { color:var(--category) }
+.workbench .wb-group .mod-row + .mod-row { margin-top:6px }
+
+.workbench .wb-support { display:flex; align-items:center; gap:9px; color:var(--text-2); background:none; border:none; padding:8px 0; font-weight:600; cursor:pointer }
+.workbench .wb-support:hover { color:var(--text) }
+.workbench .wb-paths { display:grid; max-height:220px; overflow:auto; gap:2px; margin:4px 0 }
+.workbench .wb-paths .btn-ghost { justify-content:flex-start; text-align:left; overflow-wrap:anywhere; white-space:normal; height:auto; padding:6px 10px }
+.workbench .wb-paths svg { flex:none; color:var(--text-3) }
+.workbench .wb-actions { border-top:1px solid var(--border-strong); padding:12px; margin:0; background:var(--bg-raised) }

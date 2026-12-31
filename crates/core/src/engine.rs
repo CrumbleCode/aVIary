@@ -1771,7 +1771,7 @@ impl Engine {
                     );
                 }
             }
-            for (folder, depth) in [("plugins", 1), ("packages", 2)] {
+            for (folder, depth) in [("plugins", 1), ("scripts", 1), ("packages", 2)] {
                 for e in walkdir::WalkDir::new(roots.exe.join(folder))
                     .min_depth(depth)
                     .max_depth(depth)
@@ -2482,6 +2482,7 @@ fn vise_file(rel: &str) -> bool {
     let rel = rel.to_lowercase();
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
+        ["scripts", f] => f.ends_with(".luau") || f.ends_with(".lua"),
         ["plugins", f] => f.ends_with(".asi") || f.ends_with(".dll"),
         ["packages", dir, "vise.mod.json"] => !dir.starts_with('.'),
         _ => false,
@@ -2584,6 +2585,12 @@ fn resolve_copy(
 ) -> (PathBuf, Option<std::fs::Metadata>) {
     let on = f.path.resolve(roots);
     if m.enabled {
+        if component_file(&f.path) && !on.exists() {
+            let off = off_path(&on);
+            if off.is_file() && !off_taken_by_other(disabled, m, f, &off) && sha256_file(&off).is_ok_and(|hash| hash == f.sha256) {
+                return (off, None);
+            }
+        }
         return (on, None);
     }
     let off = off_path(&on);
@@ -3796,3 +3803,5 @@ mod tests {
         assert_eq!(aggregate_progress(&[1, 2], &[10]), None);
     }
 }
+
+include!("modder.rs");
