@@ -457,27 +457,42 @@ impl Engine {
                 .get(&si.helper)
                 .map(|c| c.entry.name.clone())
                 .unwrap_or_else(|| si.helper.clone());
-            let mut mods: Vec<String> = plan
+            // The mods that may move, with what each needs and its name.
+            let mut may: Vec<(String, Vec<String>, String)> = plan
                 .steps
                 .iter()
                 .filter(|s| s.action != Action::Nothing)
                 .filter_map(|s| catalog.get(&s.key))
-                .filter(|cm| {
-                    cm.entry
-                        .requires
-                        .iter()
-                        .any(|r| helper_key(&cm.source_id, &r.id) == si.helper)
+                .map(|cm| {
+                    let needs = cm.entry.requires.iter();
+                    let needs = needs.map(|r| helper_key(&cm.source_id, &r.id)).collect();
+                    (cm.key.clone(), needs, cm.entry.name.clone())
                 })
-                .map(|cm| cm.entry.name.clone())
                 .collect();
-            mods.extend(
+            may.extend(
                 state
                     .mods
                     .values()
-                    .filter(|m| m.enabled && m.host.is_none() && m.requires.contains(&si.helper))
+                    .filter(|m| m.enabled && m.host.is_none())
                     .filter(|m| movable(m.files.iter().map(|f| &f.path)))
-                    .map(|m| m.name.clone()),
+                    .map(|m| (m.key.clone(), m.requires.clone(), m.name.clone())),
             );
+            // Those that need the helper, and the add-ons of those.
+            let mut going: HashSet<String> = HashSet::from([si.helper.clone()]);
+            let mut mods: Vec<String> = vec![];
+            loop {
+                let (go, stay): (Vec<_>, Vec<_>) = may
+                    .into_iter()
+                    .partition(|(_, needs, _)| needs.iter().any(|r| going.contains(r)));
+                may = stay;
+                if go.is_empty() {
+                    break;
+                }
+                for (key, _, name) in go {
+                    going.insert(key);
+                    mods.push(name);
+                }
+            }
             mods.sort();
             mods.dedup();
             let off = state
@@ -3279,12 +3294,23 @@ fn movable<'a>(mut files: impl Iterator<Item = &'a TokenPath>) -> bool {
 }
 
 /// The copy of a helper a mod should run on now: one that a mod that is on brings, of a helper this mod
-/// needs. `None`: it runs on the helper itself.
+/// needs. An add-on goes where the mod it needs goes: Kerosene's add-ons name Kerosene, not ViceHook.
+/// `None`: it runs on the helper itself.
 fn wanted_host(state: &InstallState, m: &InstalledMod) -> Option<HostRecord> {
-    if m.installer.is_some() {
+    host_of(state, m, &mut vec![])
+}
+
+/// [`wanted_host`]; `seen`: the mods on the way here, for mods that need each other.
+fn host_of<'a>(
+    state: &'a InstallState,
+    m: &'a InstalledMod,
+    seen: &mut Vec<&'a str>,
+) -> Option<HostRecord> {
+    if m.installer.is_some() || seen.contains(&m.key.as_str()) {
         return None;
     }
-    m.requires.iter().find_map(|r| {
+    seen.push(&m.key);
+    let direct = m.requires.iter().find_map(|r| {
         let (p, pr) = state.provider(r)?;
         // A mod already on a copy was movable when it moved; its files are no longer where they were.
         if p.key == m.key || (m.host.is_none() && !can_move(m, pr)) {
@@ -3296,6 +3322,13 @@ fn wanted_host(state: &InstallState, m: &InstalledMod) -> Option<HostRecord> {
             plugins: pr.plugins.clone(),
             files: vec![],
             moves: pr.moves.clone(),
+        })
+    });
+    direct.or_else(|| {
+        m.requires.iter().find_map(|r| {
+            let h = host_of(state, state.mods.get(r).filter(|d| d.enabled)?, seen)?;
+            let (p, pr) = state.provider(&h.helper)?;
+            (p.key != m.key && (m.host.is_some() || can_move(m, pr))).then_some(h)
         })
     })
 }
