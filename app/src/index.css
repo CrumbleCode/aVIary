@@ -255,6 +255,8 @@ button.mod-row-main:hover:not(:disabled) strong { color: var(--accent-text); }
 .menu button { display: flex; align-items: center; gap: 10px; text-align: left; min-height: 36px; padding: 0 10px; border: none; background: none; color: var(--text); border-radius: 6px; font-size: 13.5px; }
 .menu button:hover { background: var(--surface-3); }
 .menu button.danger { color: var(--danger); }
+.mod-row-main.server > * { overflow-wrap: anywhere; }
+.server-count { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .manual { margin-top: 36px; }
 .stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px; }
 .stat { padding: 14px 16px; border-radius: var(--radius); background: var(--surface-1); border: 1px solid var(--border); }

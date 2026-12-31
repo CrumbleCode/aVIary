@@ -19,6 +19,7 @@ use aviary_core::favorites::{Favorite, Favorites};
 use aviary_core::guess::Place;
 use aviary_core::net::Cancel;
 use aviary_core::own::{self, FileLook, LOCAL_ID};
+use aviary_core::servers::{self, Server};
 use aviary_core::session::Session;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -1732,6 +1733,70 @@ async fn favorite_counts(app: AppState<'_>) -> Res<FavoriteCounts> {
     community(app, move |c| all.favorites.counts(c)).await
 }
 
+#[derive(Serialize)]
+struct ServersView {
+    servers: Vec<Server>,
+    /// Whether AmericasM is on this PC.
+    installed: bool,
+}
+
+/// AmericasM is here when Windows has a program for its links and that program is still in its place.
+fn americasm_installed() -> bool {
+    #[cfg(windows)]
+    return windows_registry::CLASSES_ROOT
+        .open(r"americasm\shell\open\command")
+        .and_then(|k| k.get_string(""))
+        .is_ok_and(|c| servers::program_of(&c).is_some_and(|p| p.is_file()));
+    #[cfg(not(windows))]
+    false
+}
+
+/// The public servers of AmericasM. Asked for only while the player looks at them.
+#[tauri::command]
+async fn servers_list() -> Res<ServersView> {
+    blocking(|| {
+        Ok(ServersView {
+            servers: servers::fetch()?,
+            installed: americasm_installed(),
+        })
+    })
+    .await
+}
+
+/// Opens AmericasM on one server. It connects and starts the game by itself, not aVIary's.
+#[tauri::command]
+async fn server_join(handle: AppHandle, app: AppState<'_>, id: String) -> Res<()> {
+    let link = servers::join_link(&id)?;
+    let app = app.inner().clone();
+    blocking(move || {
+        let s = lock(&app.session);
+        let builds = s.builds_offline();
+        // Without a game chosen in aVIary there is none of its own to wait for.
+        if let Ok(target) = s.target(&builds, None) {
+            s.engine.guard(target)?;
+        }
+        if americasm_installed() {
+            Ok(())
+        } else {
+            Err(aviary_core::Error::NotFound("AmericasM".into()).into())
+        }
+    })
+    .await?;
+    handle
+        .opener()
+        .open_url(link, None::<&str>)
+        .map_err(|e| UiError::from(e.to_string()))
+}
+
+/// The website of AmericasM. Not through `open_link`: that one only opens the hosts mods come from.
+#[tauri::command]
+fn servers_site(handle: AppHandle) -> Res<()> {
+    handle
+        .opener()
+        .open_url(servers::SITE, None::<&str>)
+        .map_err(|e| UiError::from(e.to_string()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = since_start();
@@ -1867,6 +1932,9 @@ pub fn run() {
             storage,
             clean_up,
             diagnostics,
+            servers_list,
+            server_join,
+            servers_site,
         ])
         .run(tauri::generate_context!())
         .expect("error while running aVIary");

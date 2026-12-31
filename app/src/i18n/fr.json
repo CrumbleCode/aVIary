@@ -8,6 +8,7 @@
     "favorites": "Favoris",
     "mymods": "Mes mods",
     "guides": "Guides",
+    "servers": "Serveurs",
     "settings": "Paramètres",
     "play": "Jouer",
     "playWithoutMods": "Jouer sans mods",
@@ -104,6 +105,21 @@
     "keys": "Touches",
     "open": "Vers le mod",
     "empty": "Vous n'avez pas encore de mods. Installez-en un et vous trouverez ici comment l'utiliser."
+  },
+  "servers": {
+    "title": "Serveurs",
+    "intro": "Serveurs publics d'AmericasM, un multijoueur indépendant d'aVIary. Rejoindre ouvre AmericasM, qui lance le jeu avec sa propre version et ses réglages, pas avec le jeu et les mods choisis ici.",
+    "missing": "AmericasM n'est pas sur ce PC. Vous le trouverez sur son site.",
+    "search": "Rechercher des serveurs",
+    "none": "AmericasM n'affiche aucun serveur public pour l'instant.",
+    "empty": "Aucun serveur ne correspond à votre recherche.",
+    "join": "Rejoindre",
+    "joinName": "Rejoindre {{name}}",
+    "full": "Complet",
+    "whitelist": "Liste blanche",
+    "whitelistHelp": "Seuls les joueurs admis par son propriétaire peuvent rejoindre.",
+    "players": "Joueurs et places",
+    "opening": "AmericasM s'ouvre et se connecte tout seul."
   },
   "community": {
     "title": "Commentaires",
@@ -352,6 +368,8 @@
     "extensionsFailed": "Impossible de télécharger : {{names}}. Le mod lui-même est installé. Vous pouvez installer l'extension depuis Découvrir."
   },
   "errors": {
+    "servers": "Impossible de récupérer la liste des serveurs pour l'instant. Vérifiez votre connexion et réessayez.",
+    "servers_answer": "Impossible de lire la liste des serveurs. Réessayez plus tard.",
     "game_running": "Votre jeu est toujours ouvert. Fermez-le d'abord, puis nous continuerons.",
     "game_running_named": "Votre jeu est toujours ouvert ({{names}}). Fermez-le d'abord, ainsi que le launcher, puis réessayez.",
     "network": "Impossible de récupérer la liste des mods pour l'instant. Vos mods installés continuent de fonctionner.",

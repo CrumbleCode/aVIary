@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff, Star } from 'lucide-react'
+import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff, Star, Users } from 'lucide-react'
 import { api, toUiError } from './api'
 import { Loading } from './components/Visuals'
 import { ErrorBox } from './components/ErrorBox'
@@ -21,11 +21,12 @@ import { Guides } from './screens/Guides'
 import { ModPage } from './screens/ModPage'
 import { replacements } from './replaced'
 import { MyMods } from './screens/MyMods'
+import { Servers } from './screens/Servers'
 import { Settings } from './screens/Settings'
 import { Wizard } from './screens/Wizard'
 
-type Tab = 'discover' | 'favorites' | 'mymods' | 'guides' | 'settings'
-type View = { name: Tab } | { name: 'mod'; key: string; from: Exclude<Tab, 'settings'> } | { name: 'addgame' }
+type Tab = 'discover' | 'favorites' | 'mymods' | 'guides' | 'servers' | 'settings'
+type View = { name: Tab } | { name: 'mod'; key: string; from: Exclude<Tab, 'servers' | 'settings'> } | { name: 'addgame' }
 
 export default function App() {
   const { t } = useTranslation()
@@ -172,6 +173,7 @@ function Shell() {
     { id: 'favorites', icon: Star, count: stars || undefined },
     { id: 'mymods', icon: Layers, count: mods.length || undefined, updates: updates || undefined },
     { id: 'guides', icon: BookOpen },
+    { id: 'servers', icon: Users },
     { id: 'settings', icon: SettingsIcon },
   ]
 
@@ -252,6 +254,7 @@ function Shell() {
           {view.name === 'guides' && (
             <Guides onOpen={(key) => setView({ name: 'mod', key, from: 'guides' })} onDiscover={() => nav('discover')} />
           )}
+          {view.name === 'servers' && <Servers />}
           {view.name === 'mod' && <ModPage key={view.key} modKey={view.key} onBack={() => nav(view.from)} />}
           {view.name === 'settings' && <Settings boot={boot} onAddGame={() => setView({ name: 'addgame' })} onAddMod={() => nav('mymods')} />}
         </main>

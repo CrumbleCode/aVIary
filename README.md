@@ -31,6 +31,7 @@ fixtures/         fake build folders and test mod zips (no real game files)
 ## Integrations
 
 - **Americas Launcher**: when it is installed, aVIary can read its settings (game folder, runner folders, language) and offer to use them, so you do not have to pick folders again. aVIary only reads them and never changes Americas Launcher's files.
+- **AmericasM**: Servers lists the public servers of [AmericasM](https://americasm.tech), a multiplayer that is a program of its own. aVIary asks for the list when you open that page or press Refresh, never at start. Join opens the server in the AmericasM on your PC; aVIary does not download it.
 
 ## Disclaimer
 
