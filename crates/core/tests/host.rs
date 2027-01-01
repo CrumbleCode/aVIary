@@ -1250,3 +1250,23 @@ fn files_for_a_mod_that_stays_in_the_mods_folder_stay_there_too() {
     assert!(w.bin().join("mods/Hud.dll").is_file());
     assert!(w.bin().join("mods/hud/a.json").is_file());
 }
+
+#[test]
+fn show_folder_opens_where_the_mod_is() {
+    let w = World::new();
+    let show = |key: Option<&str>| w.engine.folder_to_show(w.t(), key).unwrap();
+    w.install("kero-addon");
+    assert_eq!(show(Some("kerosene")), w.bin().join("mods"));
+    assert_eq!(show(None), w.bin().join("mods"));
+    // VISE takes them over, and its own plugins are there as well (#110).
+    w.install("vise");
+    assert_eq!(show(Some("kerosene")), w.bin().join("plugins"));
+    assert_eq!(show(Some("kero-addon")), w.bin().join("plugins"));
+    assert_eq!(show(None), w.bin().join("plugins"));
+    // Switched off, a mod is still shown.
+    w.engine
+        .set_enabled(w.t(), "kero-addon", false, false, &[])
+        .unwrap();
+    assert_eq!(show(Some("kero-addon")), w.bin().join("plugins"));
+    assert!(w.engine.folder_to_show(w.t(), Some("nope")).is_err());
+}

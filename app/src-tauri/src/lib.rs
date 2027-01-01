@@ -1151,19 +1151,15 @@ async fn play(handle: AppHandle, app: AppState<'_>) -> Res<bool> {
     }
 }
 
+/// Opens the folder a mod is in, or the one most mods are in.
 #[tauri::command]
-async fn open_mods_folder(handle: AppHandle, app: AppState<'_>) -> Res<()> {
+async fn open_mods_folder(handle: AppHandle, app: AppState<'_>, key: Option<String>) -> Res<()> {
     let app = app.inner().clone();
     let dir = blocking(move || {
         let s = lock(&app.session);
         let builds = s.builds_offline();
         let t = s.target(&builds, None)?;
-        let roots = t.roots();
-        Ok(if roots.mods.is_dir() {
-            roots.mods
-        } else {
-            roots.exe
-        })
+        Ok(s.engine.folder_to_show(t, key.as_deref())?)
     })
     .await?;
     handle

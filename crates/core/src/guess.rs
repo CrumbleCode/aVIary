@@ -19,7 +19,11 @@ pub const PROXY_NAMES: [&str; 7] = [
 const BESIDE_EXE_FILES: [&str; 2] = ["vise.ini", "vicehook.ini"];
 
 /// Folders a framework expects beside the exe.
-const BESIDE_EXE_DIRS: [&str; 2] = ["plugins", "scripts"];
+const BESIDE_EXE_DIRS: [&str; 3] = ["plugins", "scripts", "packages"];
+
+/// Folders in `mods` that VISE reads, always from the `mods` beside the exe: a build's own mods folder
+/// can be somewhere else.
+const VISE_MODS_DIRS: [&str; 2] = ["stream", "textures"];
 
 /// Result of a guess: the rules and notes for the person checking it.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -61,6 +65,44 @@ fn common_top(entries: &[Entry]) -> Option<String> {
     }
 }
 
+/// The rules for a `mods/` folder in the zip (`prefix`). One rule, unless it holds folders for VISE:
+/// those go beside the exe, and every other folder and file gets a rule of its own.
+fn mods_rules(entries: &[Entry], prefix: &str) -> Vec<InstallRule> {
+    let rule = |from: String, to: String| InstallRule {
+        from,
+        to,
+        program: false,
+        web: false,
+    };
+    let for_vise = |dir: &str| VISE_MODS_DIRS.iter().any(|d| dir.eq_ignore_ascii_case(d));
+    // What lies directly in `mods/`: a folder (`true`) or a file.
+    let mut inside = std::collections::BTreeSet::new();
+    for e in entries {
+        if !e.path.to_lowercase().starts_with(&prefix.to_lowercase()) {
+            continue;
+        }
+        let Some(rest) = e.path.get(prefix.len()..) else {
+            continue;
+        };
+        match rest.split_once('/') {
+            Some((dir, _)) => inside.insert((dir, true)),
+            None => inside.insert((rest, false)),
+        };
+    }
+    if !inside.iter().any(|(n, dir)| *dir && for_vise(n)) {
+        return vec![rule(format!("{prefix}**"), "{mods}/".into())];
+    }
+    inside
+        .into_iter()
+        .filter(|(n, dir)| *dir || !is_executable(n))
+        .map(|(n, dir)| match (dir, for_vise(n)) {
+            (true, true) => rule(format!("{prefix}{n}/**"), format!("{{exe}}/mods/{n}/")),
+            (true, false) => rule(format!("{prefix}{n}/**"), format!("{{mods}}/{n}/")),
+            (false, _) => rule(format!("{prefix}{n}"), "{mods}/".into()),
+        })
+        .collect()
+}
+
 pub fn guess(entries: &[Entry]) -> Guess {
     let mut g = Guess::default();
     let top = common_top(entries).unwrap_or_default();
@@ -94,12 +136,7 @@ pub fn guess(entries: &[Entry]) -> Guess {
             .starts_with(&mods_prefix.to_lowercase())
             && !handled.contains(&e.path)
     }) {
-        g.rules.push(InstallRule {
-            from: format!("{mods_prefix}**"),
-            to: "{mods}/".into(),
-            program: false,
-            web: false,
-        });
+        g.rules.extend(mods_rules(entries, &mods_prefix));
         for e in entries.iter().filter(|e| {
             e.path
                 .to_lowercase()
@@ -109,7 +146,7 @@ pub fn guess(entries: &[Entry]) -> Guess {
         }
     }
 
-    // 3. Framework folders (VISE plugins/scripts) go beside the exe.
+    // 3. Framework folders (VISE plugins, scripts and packages) go beside the exe.
     for dir in BESIDE_EXE_DIRS {
         let prefix = format!("{top}{dir}/");
         let hits: Vec<&Entry> = entries
@@ -277,7 +314,9 @@ fn needs_of(entries: &[Entry], rules: &[InstallRule], inside: &Inside) -> Vec<St
     let for_vise = !inside.vise.is_empty()
         || rules.iter().any(|r| {
             let to = r.to.to_lowercase();
-            to.starts_with("{exe}/scripts/") || to.starts_with("{exe}/plugins/")
+            ["scripts", "plugins", "packages", "mods"]
+                .iter()
+                .any(|d| to.starts_with(&format!("{{exe}}/{d}/")))
         });
     // VISE runs ViceHook mods as well.
     if for_vise {
@@ -442,6 +481,50 @@ mod tests {
         let from: Vec<_> = p.guess.rules.iter().map(|r| r.from.as_str()).collect();
         assert_eq!(from, ["M/a.bin", "M/data/**"]);
         assert_eq!(to(&p, "M/data/**"), "{exe}/plugins/data/");
+    }
+
+    #[test]
+    fn a_vise_package_stays_whole_and_its_stream_files_go_beside_the_exe() {
+        // Superhuman 1.0.0 (#112).
+        let p = guess_files(
+            &[
+                e("mods/stream/addon/cpw_back.zcd"),
+                e("packages/control_powers/vise.mod.json"),
+                e("packages/control_powers/assets/soft/beam.wav"),
+                e("packages/control_powers/scripts/main.luau"),
+                e("README.txt"),
+            ],
+            &|_| None,
+        );
+        assert_eq!(p.guess.rules.len(), 2);
+        assert_eq!(to(&p, "packages/**"), "{exe}/packages/");
+        assert_eq!(to(&p, "mods/stream/**"), "{exe}/mods/stream/");
+        assert_eq!(p.needs, ["vise"]);
+        let g = guess(&[e("packages/a/vise.mod.json"), e("packages/a/b.luau")]);
+        assert_eq!(g.rules[0].from, "packages/**");
+    }
+
+    #[test]
+    fn other_files_beside_stream_files_still_go_to_the_mods_folder() {
+        let g = guess(&[
+            e("M/mods/Stream/a.zft"),
+            e("M/mods/Cars/b.dat"),
+            e("M/mods/Cars.asi"),
+            e("M/mods/setup.bat"),
+        ]);
+        let got: Vec<_> = g
+            .rules
+            .iter()
+            .map(|r| (r.from.as_str(), r.to.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("M/mods/Cars/**", "{mods}/Cars/"),
+                ("M/mods/Cars.asi", "{mods}/"),
+                ("M/mods/Stream/**", "{exe}/mods/Stream/"),
+            ]
+        );
     }
 
     fn e(p: &str) -> Entry {
