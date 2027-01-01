@@ -332,7 +332,7 @@ export function MyMods({
                         </button>
                       )}
                       {sourceOf(m) && testVersions(sourceOf(m)!)}
-                      <button type="button" role="menuitem" onClick={() => (setMenu(null), void api.openModsFolder())}>
+                      <button type="button" role="menuitem" onClick={() => (setMenu(null), void api.openModsFolder(m.key))}>
                         <FolderOpen size={15} />
                         {t('mymods.showFolder')}
                       </button>

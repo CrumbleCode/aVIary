@@ -323,6 +323,49 @@ impl Engine {
         InstallState::load(&self.dirs, &t.install.id)
     }
 
+    /// The folder to show for a mod: where its plugin is, or else its script, or else its first file.
+    /// Without a mod: the folder most mods that are on are in, which is VISE's plugins folder once
+    /// VISE is on. The mods folder when there is nothing to go by.
+    pub fn folder_to_show(&self, t: Target, key: Option<&str>) -> Result<PathBuf> {
+        let state = self.state(t)?;
+        let roots = t.roots();
+        let of = |m: &InstalledMod| -> Option<PathBuf> {
+            let with = |ext: &[&str]| {
+                m.files
+                    .iter()
+                    .filter(|f| {
+                        let rel = f.path.rel.to_lowercase();
+                        ext.iter().any(|x| rel.ends_with(x))
+                    })
+                    .min_by_key(|f| f.path.rel.matches('/').count())
+            };
+            let f = with(&[".asi", ".dll"])
+                .or_else(|| with(&[".luau", ".lua"]))
+                .or(m.files.first())?;
+            let dir = f.path.resolve(&roots).parent()?.to_path_buf();
+            dir.is_dir().then_some(dir)
+        };
+        let found = match key {
+            Some(k) => of(state.mods.get(k).ok_or_else(|| Error::NotFound(k.into()))?),
+            None => {
+                let mut count: BTreeMap<PathBuf, usize> = BTreeMap::new();
+                for dir in state.mods.values().filter(|m| m.enabled).filter_map(of) {
+                    *count.entry(dir).or_default() += 1;
+                }
+                // The mods folder wins a draw.
+                count
+                    .into_iter()
+                    .max_by_key(|(dir, n)| (*n, *dir == roots.mods))
+                    .map(|(dir, _)| dir)
+            }
+        };
+        Ok(found.unwrap_or(if roots.mods.is_dir() {
+            roots.mods
+        } else {
+            roots.exe
+        }))
+    }
+
     /// Refuses to change anything while the game runs.
     pub fn guard(&self, t: Target) -> Result<()> {
         // A fork may have renamed the program (`vodka-next.exe`): that name counts too.

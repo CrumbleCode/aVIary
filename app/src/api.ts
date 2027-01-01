@@ -431,7 +431,8 @@ export const api = {
   safeMode: (on: boolean) => invoke<void>('safe_mode', { on }),
   fix: (key: string) => invoke<Report>('fix', { key }),
   play: () => invoke<boolean>('play'),
-  openModsFolder: () => invoke<void>('open_mods_folder'),
+  /** The folder a mod is in; without one, the folder most mods are in. */
+  openModsFolder: (key?: string) => invoke<void>('open_mods_folder', { key: key ?? null }),
   openLink: (url: string) => invoke<void>('open_link', { url }),
   sources: () => invoke<SourceView[]>('sources'),
   addSource: (url: string, publicKey?: string) => invoke<SourceView[]>('add_source', { url, publicKey: publicKey ?? null }),
