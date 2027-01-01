@@ -165,6 +165,7 @@ impl World {
             "larpcity" => "bin/larp.exe",
             "vodka" => "vodka.exe",
             "clancy" => "bin/clancy.exe",
+            "cnf" => "bin/cnf.exe",
             "darner-native" => "native/darner.exe",
             _ => "darner.exe",
         };
@@ -2348,4 +2349,206 @@ fn fix_with_a_cancelled_engine_touches_nothing() {
         before,
         "the build folder is untouched"
     );
+}
+
+/// A second install of `build_id` beside the one of `w`, with nothing in it.
+fn second_install(w: &World, build_id: &str, exe: &str) -> Install {
+    let exe = w.root.join("Builds").join("Second").join(exe);
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"fake exe").unwrap();
+    Install {
+        id: Install::id_for(&exe),
+        build_id: build_id.into(),
+        exe,
+        label: "Second".into(),
+        origin: Origin::Manual,
+        mods_dir: None,
+        version: None,
+    }
+}
+
+fn add_cnf_loader(w: &mut World) {
+    let z = zip(
+        &w.root.join("zips/cnf-loader.zip"),
+        &[("avrt.dll", b"loader")],
+    );
+    w.catalog.mods.push(entry(
+        "cnf-loader",
+        ModKind::Framework,
+        &["{exe}/avrt.dll"],
+        &[],
+        vec![version("0.3.5", z, &[("avrt.dll", "{exe}/")], &[])],
+    ));
+}
+
+#[test]
+fn a_build_without_a_mod_loader_gets_one_with_its_first_mod() {
+    let mut w = World::new("cnf");
+    let build = w.build();
+    let install = w.install.clone();
+    let t = Target {
+        install: &install,
+        build: &build,
+    };
+    // A list that does not have the loader yet does not stand in the way.
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "camera", None)
+        .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+
+    add_cnf_loader(&mut w);
+    let plan = w
+        .engine
+        .plan_install(t, &w.catalog, "open-all-interiors", None)
+        .unwrap();
+    let keys: Vec<&str> = plan.steps.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(keys, ["cnf-loader", "vise", "open-all-interiors"]);
+    assert!(plan.steps[0].dependency);
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let exe = w.install.exe_dir();
+    assert!(exe.join("avrt.dll").is_file());
+    assert!(exe.join("mods/camera.asi").is_file());
+    let state = w.engine.state(t).unwrap();
+    assert_eq!(state.mods["camera"].requires, ["cnf-loader"]);
+    assert!(state.mods["cnf-loader"].requires.is_empty());
+    // Without the loader no mod loads, so it does not go on its own.
+    assert!(
+        w.engine
+            .set_enabled(t, "cnf-loader", false, false, &[])
+            .is_err()
+    );
+}
+
+#[test]
+fn installs_are_kept_the_same_and_keep_their_own_loader() {
+    let mut w = World::new("larpcity");
+    add_cnf_loader(&mut w);
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let other = second_install(&w, "cnf", "bin/cnf.exe");
+    let cnf = w.catalog.build("cnf").unwrap().clone();
+    let t2 = Target {
+        install: &other,
+        build: &cnf,
+    };
+    let same = |from: Target, to: Target, leave: &[String]| {
+        let from = w.engine.state(from).unwrap();
+        w.engine
+            .match_to(&from, to, &w.catalog, leave, &noop)
+            .unwrap()
+    };
+    let on = |t: Target| -> Vec<(String, String)> {
+        w.engine
+            .state(t)
+            .unwrap()
+            .mods
+            .values()
+            .filter(|m| m.enabled)
+            .map(|m| (m.key.clone(), m.version.clone()))
+            .collect()
+    };
+    let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+
+    // An older version on purpose, and a mod with a helper.
+    w.engine
+        .install(t, &w.catalog, "kerosene", Some("0.10.1"), &noop)
+        .unwrap();
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let r = same(t, t2, &[]);
+    assert_eq!(r.changed, ["CAMERA", "KEROSENE"]);
+    assert!(r.skipped.is_empty());
+    assert_eq!(
+        on(t2),
+        [
+            pair("camera", "1.0.0"),
+            pair("cnf-loader", "0.3.5"),
+            pair("kerosene", "0.10.1")
+        ]
+    );
+    assert!(w.engine.state(t2).unwrap().pinned.contains("kerosene"));
+    assert_eq!(same(t, t2, &[]), Default::default());
+
+    // An update goes along, and so does a mod that is switched off; the files stay there.
+    w.engine
+        .update(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    w.engine.uninstall(t, "camera", false).unwrap();
+    let r = same(t, t2, &[]);
+    assert_eq!(r.changed, ["CAMERA", "KEROSENE"]);
+    let state = w.engine.state(t2).unwrap();
+    assert!(!state.mods["camera"].enabled);
+    assert_eq!(state.mods["kerosene"].version, "0.10.2");
+    assert!(!state.pinned.contains("kerosene"));
+
+    // The other way round: the loader stays where it belongs, and a mod the other one could not get
+    // is not switched off here.
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let r = same(t2, t, &["camera".to_string()]);
+    assert_eq!(r, Default::default());
+    assert_eq!(on(t), [pair("camera", "1.0.0"), pair("kerosene", "0.10.2")]);
+    let d = aviary_core::same::differences(
+        &w.catalog,
+        &w.engine.state(t2).unwrap(),
+        &w.engine.state(t).unwrap(),
+        &[],
+    );
+    assert_eq!((d.on.len(), d.off), (0, vec!["CAMERA".to_string()]));
+}
+
+#[test]
+fn a_mod_that_does_not_work_on_the_other_build_is_named_and_left_out() {
+    let mut w = World::new("larpcity");
+    add_cnf_loader(&mut w);
+    for m in w.catalog.mods.iter_mut().filter(|m| m.key == "camera") {
+        m.entry.versions[0]
+            .builds
+            .insert("cnf".into(), BuildStatus::Broken);
+    }
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let other = second_install(&w, "cnf", "bin/cnf.exe");
+    let cnf = w.catalog.build("cnf").unwrap().clone();
+    let t2 = Target {
+        install: &other,
+        build: &cnf,
+    };
+    for k in ["camera", "open-all-interiors"] {
+        w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
+    }
+    let from = w.engine.state(t).unwrap();
+    let r = w
+        .engine
+        .match_to(&from, t2, &w.catalog, &[], &noop)
+        .unwrap();
+    assert_eq!(r.skipped.len(), 1);
+    assert_eq!(
+        (r.skipped[0].key.as_str(), &r.skipped[0].why),
+        ("camera", &aviary_core::same::Why::Broken)
+    );
+    let there = w.engine.state(t2).unwrap();
+    assert!(there.mods["open-all-interiors"].enabled && there.mods["vise"].enabled);
+    assert!(!there.mods.contains_key("camera"));
+
+    // While the other game is open nothing changes there, and that is an error of its own.
+    w.engine.uninstall(t, "open-all-interiors", false).unwrap();
+    let from = w.engine.state(t).unwrap();
+    w.probe.0.store(true, Ordering::Relaxed);
+    let e = w
+        .engine
+        .match_to(&from, t2, &w.catalog, &[], &noop)
+        .unwrap_err();
+    assert_eq!(e.kind(), "game_running");
 }

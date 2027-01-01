@@ -7,6 +7,7 @@ import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
 import { CommunitySettings } from '../components/Community'
 import { Dialog } from '../components/Dialog'
+import { SameModsSetting } from '../components/SameMods'
 import { keys } from '../hooks/data'
 import { useAppUpdate } from '../update/context'
 import { setLanguage, resolveLanguage } from '../i18n'
@@ -62,6 +63,7 @@ export function Settings({ boot, onAddGame, onAddMod }: { boot: Boot; onAddGame:
         <button type="button" className="btn-secondary" onClick={onAddGame}>
           + {t('settings.addGame')}
         </button>
+        <SameModsSetting onError={setError} />
         <Dialog
           open={!!confirmRemove}
           title={t('settings.removeGame')}

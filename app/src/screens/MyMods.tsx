@@ -7,6 +7,7 @@ import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
+import { SameModsBar } from '../components/SameMods'
 import { AddMod } from '../components/AddMod'
 import { LOCAL, addedMods, submitLink, type Added } from '../addMod'
 import { useFolderDrop } from '../hooks/drop'
@@ -194,6 +195,8 @@ export function MyMods({
 
       {/* Always there: a new player with no mods yet must be able to import a shared list. */}
       <ModLists empty={mods.length === 0} importText={importText} onImportShown={onImportShown} />
+
+      <SameModsBar />
 
       {mods.length + data.foreign.length > 0 && (
         <div className="stat-row">

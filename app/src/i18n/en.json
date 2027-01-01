@@ -544,5 +544,28 @@
     "looking": "Looking at the file",
     "submit": "Suggest for the mod list",
     "submitHelp": "Opens the form on GitHub with this mod filled in. When aVIary's curators add it, everyone finds it in Discover."
+  },
+  "same": {
+    "title": "Same mods in all your games",
+    "help": "What you install, update or switch in the game you use also happens in your other games. Mods you remove are only switched off there.",
+    "askTitle": "Make your games the same?",
+    "askText": "Your other games get the mods of {{game}}. Nothing is removed from them.",
+    "askYes": "Make them the same",
+    "goesOn": "Goes on: {{names}}",
+    "goesOff": "Goes off: {{names}}",
+    "already": "Has the same mods already.",
+    "on": "Your other games follow this one.",
+    "busy": "Your other games are getting the same mods…",
+    "done": "Your other games have the same mods.",
+    "now": "Make the same now",
+    "notOn": "Not the same in {{game}}:",
+    "why": {
+      "not_in_list": "this version is no longer in a mod list",
+      "broken": "does not work with this build",
+      "own_installer": "has its own installer, which you run for each game",
+      "blocked": "cannot be installed here ({{detail}})",
+      "conflict": "cannot be on together with {{detail}}",
+      "failed": "installing went wrong ({{detail}})"
+    }
   }
 }

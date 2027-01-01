@@ -724,6 +724,30 @@
         "repo": "LITH/anachronic"
       },
       "no_mods_env": "LARP_NO_MODS"
+    },
+    {
+      "id": "cnf",
+      "name": "cnf",
+      "exe": [
+        "cnf.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "cnf.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/launch.cmd"
+      },
+      "detect": {
+        "files_near_exe": [
+          "../launch.cmd",
+          "settings.md"
+        ]
+      },
+      "loader": "cnf-loader"
     }
   ]
 }

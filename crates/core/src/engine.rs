@@ -15,7 +15,7 @@ use crate::crypto::sha256_file;
 use crate::error::{Error, Result};
 use crate::guess::PROXY_NAMES;
 use crate::library::{self, Item};
-use crate::model::{BuildDef, ModKind, ModVersion, compare_versions, localized};
+use crate::model::{BuildDef, ModKind, ModVersion, Requirement, compare_versions, localized};
 use crate::net::{Cancel, Http, Progress};
 use crate::paths::{DataDirs, RootToken, Roots, TokenPath};
 use crate::rules::{self, Placement};
@@ -771,8 +771,13 @@ impl Engine {
                 source: cm.source_name.clone(),
             });
         }
-        // Helpers first.
-        for req in &cm.entry.requires {
+        // Helpers first, and before those the loader of a build that loads no mods by itself. A list
+        // that does not have the loader yet is no reason to refuse the mod.
+        let loader = loader_for(t.build, catalog, &cm.key).map(|l| Requirement {
+            id: l.entry.id.clone(),
+            min: None,
+        });
+        for req in loader.iter().chain(&cm.entry.requires) {
             let dep = catalog
                 .resolve_requirement(&cm.source_id, &req.id)
                 .ok_or_else(|| {
@@ -1238,6 +1243,11 @@ impl Engine {
                         &mut report,
                     )?;
                     provide_files(&mut m, catalog);
+                    if let Some(l) = loader_for(t.build, catalog, &s.key)
+                        && !m.requires.contains(&l.key)
+                    {
+                        m.requires.push(l.key.clone());
+                    }
                     // A helper that is in as a copy of the same project: the mod needs that copy.
                     let swaps: Vec<(usize, String)> = m
                         .requires
@@ -3310,6 +3320,13 @@ fn replaced_by(cm: &CatalogMod, state: &InstallState) -> Vec<String> {
         .map(|id| helper_key(&cm.source_id, id))
         .filter(|k| *k != cm.key && state.mods.contains_key(k) && !state.pinned.contains(k))
         .collect()
+}
+
+/// The mod that makes `build` load mods, for every mod but that one itself.
+fn loader_for<'c>(build: &BuildDef, catalog: &'c Catalog, key: &str) -> Option<&'c CatalogMod> {
+    catalog
+        .resolve_requirement(crate::catalog::OFFICIAL_ID, build.loader.as_deref()?)
+        .filter(|l| l.key != key)
 }
 
 /// The key of helper `id` as `requires` holds it for a mod from `source`.
