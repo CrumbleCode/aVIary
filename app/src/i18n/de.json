@@ -8,6 +8,7 @@
     "favorites": "Favoriten",
     "mymods": "Meine Mods",
     "guides": "Anleitungen",
+    "servers": "Server",
     "settings": "Einstellungen",
     "play": "Spielen",
     "playWithoutMods": "Ohne Mods spielen",
@@ -104,6 +105,21 @@
     "keys": "Tasten",
     "open": "Zum Mod",
     "empty": "Du hast noch keine Mods. Installiere einen und du findest hier, wie du ihn benutzt."
+  },
+  "servers": {
+    "title": "Server",
+    "intro": "Öffentliche Server von AmericasM, einem Multiplayer unabhängig von aVIary. „Beitreten“ öffnet AmericasM. Es startet das Spiel mit eigenem Build und eigenen Einstellungen, nicht mit dem Spiel und den Mods, die du hier gewählt hast.",
+    "missing": "AmericasM ist nicht auf diesem PC. Du bekommst es auf seiner Website.",
+    "search": "Server suchen",
+    "none": "AmericasM zeigt gerade keine öffentlichen Server.",
+    "empty": "Keine Server passen zu deiner Suche.",
+    "join": "Beitreten",
+    "joinName": "{{name}} beitreten",
+    "full": "Voll",
+    "whitelist": "Whitelist",
+    "whitelistHelp": "Nur Spieler, die der Betreiber zugelassen hat, können beitreten.",
+    "players": "Spieler und Plätze",
+    "opening": "AmericasM öffnet sich und verbindet von selbst."
   },
   "community": {
     "title": "Kommentare",
@@ -353,6 +369,8 @@
     "extensionsFailed": "Konnte nicht heruntergeladen werden: {{names}}. Der Mod selbst ist installiert. Du kannst die Erweiterung unter Entdecken installieren."
   },
   "errors": {
+    "servers": "Wir können die Serverliste gerade nicht abrufen. Prüfe dein Internet und versuche es erneut.",
+    "servers_answer": "Wir konnten die Serverliste nicht lesen. Versuche es später erneut.",
     "game_running": "Dein Spiel ist noch geöffnet. Schließe es zuerst, dann machen wir weiter.",
     "game_running_named": "Dein Spiel ist noch geöffnet ({{names}}). Schließe es zuerst, auch den Launcher, und versuch es erneut.",
     "network": "Wir können die Modliste gerade nicht abrufen. Deine installierten Mods funktionieren weiter.",

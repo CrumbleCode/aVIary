@@ -8,6 +8,7 @@
     "favorites": "Favorites",
     "mymods": "My mods",
     "guides": "Guides",
+    "servers": "Servers",
     "settings": "Settings",
     "play": "Play",
     "playWithoutMods": "Play without mods",
@@ -104,6 +105,21 @@
     "keys": "Keys",
     "open": "To the mod",
     "empty": "You have no mods yet. Install one and you will find here how to use it."
+  },
+  "servers": {
+    "title": "Servers",
+    "intro": "Public servers of AmericasM, a multiplayer apart from aVIary. Join opens AmericasM, which starts the game with its own build and settings, not with the game and mods you chose here.",
+    "missing": "AmericasM is not on this PC. You get it from its website.",
+    "search": "Search servers",
+    "none": "AmericasM shows no public servers right now.",
+    "empty": "No servers match your search.",
+    "join": "Join",
+    "joinName": "Join {{name}}",
+    "full": "Full",
+    "whitelist": "Whitelist",
+    "whitelistHelp": "Only players its owner let in can join.",
+    "players": "Players and places",
+    "opening": "AmericasM opens and connects by itself."
   },
   "community": {
     "title": "Comments",
@@ -356,6 +372,8 @@
     "unverifiedFile": "{{mod}} comes from your own PC. Nobody at aVIary has checked it. Only install it if you trust the author."
   },
   "errors": {
+    "servers": "We can't fetch the server list right now. Check your internet and try again.",
+    "servers_answer": "We couldn't read the server list. Try again later.",
     "game_running": "Your game is still open. Close it first, then we'll continue.",
     "game_running_named": "Your game is still open ({{names}}). Close it first, the launcher too, then try again.",
     "network": "We can't fetch the mod list right now. Your installed mods keep working.",

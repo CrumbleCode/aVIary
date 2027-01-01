@@ -15,6 +15,7 @@ export const keys = {
   sites: ['sites'] as const,
   favorites: ['favorites'] as const,
   favoriteCounts: ['favorites-count'] as const,
+  servers: ['servers'] as const,
 }
 
 export function useBoot() {

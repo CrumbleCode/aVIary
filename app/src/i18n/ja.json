@@ -8,6 +8,7 @@
     "favorites": "お気に入り",
     "mymods": "マイMod",
     "guides": "ガイド",
+    "servers": "サーバー",
     "settings": "設定",
     "play": "プレイ",
     "playWithoutMods": "Modなしでプレイ",
@@ -104,6 +105,21 @@
     "keys": "キー",
     "open": "Modページへ",
     "empty": "まだModがありません。1つインストールすると、ここで使い方を確認できます。"
+  },
+  "servers": {
+    "title": "サーバー",
+    "intro": "aVIaryとは別のマルチプレイ「AmericasM」の公開サーバーです。「参加」を押すとAmericasMが開き、ここで選んだゲームやModではなく、AmericasM独自のビルドと設定でゲームを起動します。",
+    "missing": "このPCにAmericasMはありません。公式サイトから入手できます。",
+    "search": "サーバーを検索",
+    "none": "現在、AmericasMに公開サーバーはありません。",
+    "empty": "検索に一致するサーバーがありません。",
+    "join": "参加",
+    "joinName": "{{name}}に参加",
+    "full": "満員",
+    "whitelist": "ホワイトリスト",
+    "whitelistHelp": "オーナーが許可したプレイヤーだけが参加できます。",
+    "players": "プレイヤー数と定員",
+    "opening": "AmericasMが開き、自動で接続します。"
   },
   "community": {
     "title": "コメント",
@@ -353,6 +369,8 @@
     "extensionsFailed": "ダウンロードできませんでした：{{names}}。Mod本体はインストール済みです。拡張機能は「見つける」からインストールできます。"
   },
   "errors": {
+    "servers": "現在サーバー一覧を取得できません。インターネット接続を確認して、もう一度お試しください。",
+    "servers_answer": "サーバー一覧を読み取れませんでした。後でもう一度お試しください。",
     "game_running": "ゲームが起動したままです。先に閉じてから続行します。",
     "game_running_named": "ゲームが起動したままです（{{names}}）。ゲームとランチャーを閉じてからもう一度お試しください。",
     "network": "現在Mod一覧を取得できません。インストール済みのModは引き続き動作します。",

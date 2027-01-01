@@ -8,6 +8,7 @@
     "favorites": "Favorieten",
     "mymods": "Mijn mods",
     "guides": "Handleidingen",
+    "servers": "Servers",
     "settings": "Instellingen",
     "play": "Spelen",
     "playWithoutMods": "Spelen zonder mods",
@@ -104,6 +105,21 @@
     "keys": "Toetsen",
     "open": "Naar de mod",
     "empty": "Je hebt nog geen mods. Installeer er een en je vindt hier hoe je hem gebruikt."
+  },
+  "servers": {
+    "title": "Servers",
+    "intro": "Openbare servers van AmericasM, een multiplayer die losstaat van aVIary. Meedoen opent AmericasM, dat het spel start met zijn eigen build en instellingen, niet met het spel en de mods die je hier koos.",
+    "missing": "AmericasM staat niet op deze pc. Je haalt het van de website.",
+    "search": "Servers zoeken",
+    "none": "AmericasM toont op dit moment geen openbare servers.",
+    "empty": "Geen servers gevonden voor je zoekopdracht.",
+    "join": "Meedoen",
+    "joinName": "Meedoen op {{name}}",
+    "full": "Vol",
+    "whitelist": "Whitelist",
+    "whitelistHelp": "Alleen spelers die de eigenaar toelaat kunnen meedoen.",
+    "players": "Spelers en plaatsen",
+    "opening": "AmericasM opent en maakt zelf verbinding."
   },
   "community": {
     "title": "Reacties",
@@ -356,6 +372,8 @@
     "unverifiedFile": "{{mod}} komt van je eigen pc. Niemand bij aVIary heeft hem gecontroleerd. Installeer hem alleen als je de maker vertrouwt."
   },
   "errors": {
+    "servers": "We kunnen de serverlijst nu niet ophalen. Controleer je internet en probeer het opnieuw.",
+    "servers_answer": "We konden de serverlijst niet lezen. Probeer het later opnieuw.",
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",
     "game_running_named": "Je spel staat nog open ({{names}}). Sluit het eerst, ook de launcher, en probeer dan opnieuw.",
     "network": "We kunnen de modlijst nu niet ophalen. Je geïnstalleerde mods blijven gewoon werken.",

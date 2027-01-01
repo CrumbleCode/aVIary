@@ -345,6 +345,24 @@ export interface ModCommunity {
 
 export type ReviewComment = ModComment & { mod: string; hidden: boolean; reports: number }
 
+/** A public server of AmericasM. Its texts are its owner's, already shortened and cleaned. */
+export interface Server {
+  id: string
+  name: string
+  about: string
+  tags: string[]
+  players: number
+  places: number
+  /** Only players its owner let in can join. */
+  whitelist: boolean
+}
+
+export interface ServersView {
+  servers: Server[]
+  /** AmericasM is on this PC. */
+  installed: boolean
+}
+
 export interface UiError {
   kind: string
   detail: string
@@ -410,6 +428,9 @@ export const api = {
   favoriteCounts: () => invoke<FavoriteCounts>('favorite_counts'),
   communityReview: () => invoke<{ comments: ReviewComment[] }>('community_review'),
   communityDecide: (id: number, show: boolean, ban: boolean) => invoke<void>('community_decide', { id, show, ban }),
+  servers: () => invoke<ServersView>('servers_list'),
+  serverJoin: (id: string) => invoke<void>('server_join', { id }),
+  serversSite: () => invoke<void>('servers_site'),
   takeLinks: () => invoke<string[]>('take_links'),
   modLists: () => invoke<ListsView>('mod_lists'),
   saveList: (name: string, mods?: string[]) => invoke<ListsView>('save_list', { name, mods: mods ?? null }),

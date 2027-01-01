@@ -8,6 +8,7 @@
     "favorites": "收藏",
     "mymods": "我的模组",
     "guides": "指南",
+    "servers": "服务器",
     "settings": "设置",
     "play": "开始游戏",
     "playWithoutMods": "不带模组启动",
@@ -104,6 +105,21 @@
     "keys": "按键",
     "open": "前往模组",
     "empty": "你还没有模组。安装一个，然后在这里查看如何使用。"
+  },
+  "servers": {
+    "title": "服务器",
+    "intro": "AmericasM 的公开服务器。AmericasM 是独立于 aVIary 的多人联机程序。点击“加入”会打开 AmericasM，它使用自己的版本和设置启动游戏，而不是你在这里选择的游戏和模组。",
+    "missing": "这台电脑上没有 AmericasM，可从其网站获取。",
+    "search": "搜索服务器",
+    "none": "AmericasM 目前没有公开服务器。",
+    "empty": "没有符合搜索条件的服务器。",
+    "join": "加入",
+    "joinName": "加入 {{name}}",
+    "full": "已满",
+    "whitelist": "白名单",
+    "whitelistHelp": "只有服主允许的玩家才能加入。",
+    "players": "玩家数和名额",
+    "opening": "AmericasM 会打开并自动连接。"
   },
   "community": {
     "title": "评论",
@@ -353,6 +369,8 @@
     "extensionsFailed": "无法下载：{{names}}。模组本身已安装。你可以从“发现”安装扩展。"
   },
   "errors": {
+    "servers": "我们暂时无法获取服务器列表。请检查网络后重试。",
+    "servers_answer": "无法读取服务器列表，请稍后重试。",
     "game_running": "你的游戏仍然打开着。请先关闭，然后我们再继续。",
     "game_running_named": "你的游戏仍然打开着（{{names}}）。请先关闭游戏和启动器，然后再试。",
     "network": "我们暂时无法获取模组列表，你已安装的模组仍可正常使用。",
