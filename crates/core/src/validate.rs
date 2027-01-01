@@ -47,6 +47,9 @@ pub fn check_builds(b: &BuildsFile) -> Problems {
         if !ids.insert(&d.id) {
             p.push(format!("build id '{}' appears twice", d.id));
         }
+        if let Some(l) = d.loader.as_deref().filter(|l| !is_id(l)) {
+            p.push(format!("{}: loader '{l}' is not the id of a mod", d.id));
+        }
         if d.exe.is_empty() {
             p.push(format!("{}: needs at least one exe name", d.id));
         }

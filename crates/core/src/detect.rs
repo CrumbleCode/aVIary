@@ -658,6 +658,18 @@ mod tests {
     }
 
     #[test]
+    fn cnf_is_known_by_its_own_start_file() {
+        let t = tempfile::tempdir().unwrap();
+        let exe = t.path().join("cnf-ee424ca0e9/bin/cnf.exe");
+        touch(&exe);
+        // The older program of the same name has none of these files, and loads mods differently.
+        assert!(identify(&exe, &builds()).is_none());
+        touch(&t.path().join("cnf-ee424ca0e9/launch.cmd"));
+        touch(&t.path().join("cnf-ee424ca0e9/bin/settings.md"));
+        assert_eq!(identify(&exe, &builds()).unwrap().build_id, "cnf");
+    }
+
+    #[test]
     fn darner_native_is_its_own_build() {
         let t = tempfile::tempdir().unwrap();
         // Darner has two modes. Classic runs Game\darner.exe. Native builds the game program

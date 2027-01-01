@@ -154,6 +154,8 @@ struct Boot {
     americas_launcher_exe: bool,
     /// Whether the player added mod sources of their own (they pick downloads by build).
     sources_enabled: bool,
+    /// Whether a change in one install is made in the others too.
+    same_mods: bool,
 }
 
 fn boot_info(s: &Session) -> Boot {
@@ -169,6 +171,7 @@ fn boot_info(s: &Session) -> Boot {
         americas_choice: s.config.americas_import,
         americas_launcher_exe: aviary_core::americas::launcher_exe().is_some(),
         sources_enabled: s.config.sources.iter().any(|x| x.enabled),
+        same_mods: s.config.same_mods,
     }
 }
 
@@ -187,6 +190,7 @@ struct Prefs {
     first_run_done: Option<bool>,
     safety_notice_seen: Option<bool>,
     americas_declined: Option<bool>,
+    same_mods: Option<bool>,
 }
 
 #[tauri::command]
@@ -208,6 +212,10 @@ async fn set_prefs(app: AppState<'_>, prefs: Prefs) -> Res<Boot> {
         }
         if prefs.americas_declined == Some(true) {
             s.config.americas_import = Some(ImportChoice::Declined);
+        }
+        if let Some(on) = prefs.same_mods {
+            s.config.same_mods = on;
+            s.config.same_mods_left.clear();
         }
         s.save()?;
         Ok(boot_info(&s))
@@ -898,6 +906,175 @@ async fn other_install_lists(app: AppState<'_>) -> Res<Vec<OtherInstallList>> {
                 preview,
             });
         }
+        Ok(out)
+    })
+    .await
+}
+
+// ----- the same mods in every install ---------------------------------------------------------------
+
+/// What making one install the same would do there.
+#[derive(Serialize)]
+struct SameDifference {
+    id: String,
+    label: String,
+    #[serde(flatten)]
+    differences: aviary_core::same::Differences,
+    error: Option<UiError>,
+}
+
+#[derive(Serialize)]
+struct SameResult {
+    id: String,
+    label: String,
+    #[serde(flatten)]
+    matched: aviary_core::same::Matched,
+    error: Option<UiError>,
+}
+
+/// The install in use as the example, and the others with their builds. Cloned, so that the session is
+/// free while mods are downloaded for them.
+struct SameJob {
+    from: aviary_core::state::InstallState,
+    from_id: String,
+    others: Vec<(
+        aviary_core::config::Install,
+        aviary_core::Result<aviary_core::model::BuildDef>,
+    )>,
+    /// Mods the install in use could not get before: their absence there means nothing.
+    leave: Vec<String>,
+}
+
+fn same_job(s: &Session, cat: &Catalog) -> aviary_core::Result<SameJob> {
+    let here = s.target(&cat.builds, None)?;
+    let from = s.engine.state(here)?;
+    let leave = s
+        .config
+        .same_mods_left
+        .get(&here.install.id)
+        .into_iter()
+        .flatten()
+        .filter(|k| !from.mods.contains_key(*k))
+        .cloned()
+        .collect();
+    let others = s
+        .config
+        .installs
+        .iter()
+        .filter(|i| i.id != here.install.id)
+        .map(|i| {
+            let build = s.target(&cat.builds, Some(&i.id)).map(|t| t.build.clone());
+            (i.clone(), build)
+        })
+        .collect();
+    Ok(SameJob {
+        from,
+        from_id: here.install.id.clone(),
+        others,
+        leave,
+    })
+}
+
+#[tauri::command]
+async fn same_mods_preview(app: AppState<'_>) -> Res<Vec<SameDifference>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let cat = catalog_for(&app, false);
+        let s = lock(&app.session);
+        let job = same_job(&s, &cat)?;
+        Ok(job
+            .others
+            .into_iter()
+            .map(|(install, build)| {
+                let found = build.and_then(|build| {
+                    let t = Target {
+                        install: &install,
+                        build: &build,
+                    };
+                    let there = s.engine.state(t)?;
+                    Ok(aviary_core::same::differences(
+                        &cat, &job.from, &there, &job.leave,
+                    ))
+                });
+                let (differences, error) = match found {
+                    Ok(d) => (d, None),
+                    Err(e) => (Default::default(), Some(e.into())),
+                };
+                SameDifference {
+                    id: install.id,
+                    label: install.label,
+                    differences,
+                    error,
+                }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Gives every other install the mods of the one in use. One that cannot change now (its game is open)
+/// does not stop the rest.
+#[tauri::command]
+async fn same_mods_now(app: AppState<'_>) -> Res<Vec<SameResult>> {
+    let app = app.inner().clone();
+    let cancel = Cancel::new();
+    blocking(move || {
+        let _job = lock(&app.job_lock);
+        let _token = JobToken::set(&app, &cancel);
+        let cat = catalog_for(&app, false);
+        let (job, engine) = {
+            let s = lock(&app.session);
+            let engine = Engine::new(
+                s.engine.dirs.clone(),
+                s.engine.http.clone(),
+                s.engine.probe.clone(),
+            );
+            (same_job(&s, &cat)?, engine.with_cancel(cancel.clone()))
+        };
+        let mut out = vec![];
+        for (install, build) in job.others {
+            let done = build.and_then(|build| {
+                let t = Target {
+                    install: &install,
+                    build: &build,
+                };
+                engine.match_to(&job.from, t, &cat, &job.leave, &|_, _| {})
+            });
+            let (matched, error) = match done {
+                Ok(m) => (m, None),
+                Err(aviary_core::Error::Cancelled) => {
+                    return Err(aviary_core::Error::Cancelled.into());
+                }
+                Err(e) => (Default::default(), Some(e.into())),
+            };
+            log::info!(
+                "same mods: {} changed, {} skipped in {}",
+                matched.changed.len(),
+                matched.skipped.len(),
+                install.build_id
+            );
+            out.push(SameResult {
+                id: install.id,
+                label: install.label,
+                matched,
+                error,
+            });
+        }
+        let mut s = lock(&app.session);
+        s.config
+            .same_mods_left
+            .insert(job.from_id, job.leave.clone());
+        for r in out.iter().filter(|r| r.error.is_none()) {
+            // What this one could not get, and what the example lacks for the same reason.
+            let mut left: Vec<String> = r.matched.skipped.iter().map(|x| x.key.clone()).collect();
+            left.extend(job.leave.iter().cloned());
+            s.config.same_mods_left.insert(r.id.clone(), left);
+        }
+        let ids: Vec<String> = s.config.installs.iter().map(|i| i.id.clone()).collect();
+        s.config
+            .same_mods_left
+            .retain(|id, left| ids.contains(id) && !left.is_empty());
+        s.save()?;
         Ok(out)
     })
     .await
@@ -1840,6 +2017,8 @@ pub fn run() {
             export_list,
             import_preview,
             other_install_lists,
+            same_mods_preview,
+            same_mods_now,
             run_installer,
             extra_plan,
             install_extra,

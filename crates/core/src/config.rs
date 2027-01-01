@@ -1,5 +1,6 @@
 //! aVIary's own settings: the game installs it manages, mod sources and preferences.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,13 @@ pub struct AppConfig {
     pub americas_import: Option<ImportChoice>,
     #[serde(default)]
     pub safety_notice_seen: bool,
+    /// Keep the mods of every install the same: a change in one is made in the others too.
+    #[serde(default)]
+    pub same_mods: bool,
+    /// Per install, the keys of mods it could not get from the others. Their absence there says nothing
+    /// about the others, so they stay on when this install is the one that changed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub same_mods_left: BTreeMap<String, Vec<String>>,
     /// Overrides the official index URL (testing, mirrors).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub official_index_url: Option<String>,
@@ -164,6 +172,8 @@ impl Default for AppConfig {
             first_run_done: false,
             americas_import: None,
             safety_notice_seen: false,
+            same_mods: false,
+            same_mods_left: BTreeMap::new(),
             official_index_url: None,
         }
     }
