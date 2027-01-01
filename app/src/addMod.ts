@@ -14,6 +14,13 @@ export function repoLink(text: string): string {
   return m ? `https://github.com/${m[1]}/${m[2].replace(/\.git$/i, '')}` : text.trim()
 }
 
+/** The form on GitHub to ask for a mod in aVIary's list, with its page filled in. `repo` is `github.com/a/b`. */
+export const submitLink = (repo: string) => {
+  const link = repoLink(repo)
+  const fields = new URLSearchParams({ template: 'submit-mod.yml', title: `Submit: ${link.split('/').pop()}`, repo: link })
+  return `https://github.com/CrumbleCode/aVIary-registry/issues/new?${fields}`
+}
+
 /** A mod the player added that is not in the game now. */
 export interface Added {
   id: string

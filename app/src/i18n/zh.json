@@ -237,7 +237,8 @@
     "offFor": "在 {{host}} 开启期间关闭",
     "search": "搜索我的模组",
     "noResults": "没有找到“{{query}}”的结果",
-    "clearSearch": "清除搜索"
+    "clearSearch": "清除搜索",
+    "upToDate": "你的所有模组都是最新的。"
   },
   "settings": {
     "title": "设置",

@@ -237,7 +237,8 @@
     "offFor": "désactivé tant que {{host}} est actif",
     "search": "Rechercher dans mes mods",
     "noResults": "Aucun résultat pour « {{query}} »",
-    "clearSearch": "Effacer la recherche"
+    "clearSearch": "Effacer la recherche",
+    "upToDate": "Tous vos mods sont à jour."
   },
   "settings": {
     "title": "Paramètres",

@@ -237,7 +237,8 @@
     "offFor": "{{host}}がオンの間はオフ",
     "search": "マイMODを検索",
     "noResults": "「{{query}}」の検索結果はありません",
-    "clearSearch": "検索をクリア"
+    "clearSearch": "検索をクリア",
+    "upToDate": "すべてのMODが最新です。"
   },
   "settings": {
     "title": "設定",

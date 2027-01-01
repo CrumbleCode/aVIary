@@ -237,7 +237,8 @@
     "offFor": "aus, solange {{host}} an ist",
     "search": "Meine Mods durchsuchen",
     "noResults": "Keine Ergebnisse für „{{query}}“",
-    "clearSearch": "Suche löschen"
+    "clearSearch": "Suche löschen",
+    "upToDate": "Alle deine Mods sind aktuell."
   },
   "settings": {
     "title": "Einstellungen",

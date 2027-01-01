@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { addedMods, isRepoLink, placeKey, repoLink } from '../src/addMod.ts'
+import { addedMods, isRepoLink, placeKey, repoLink, submitLink } from '../src/addMod.ts'
 
 test('a GitHub page is told apart from a mod list', () => {
   assert.ok(isRepoLink('https://github.com/a/b'))
@@ -31,4 +31,12 @@ test('every folder has a name in English and Dutch, and both languages have the 
   for (const dir of ['{exe}/plugins', '{exe}/scripts', '{mods}', '{exe}', '{exe}/packages'])
     for (const l of [en, nl]) assert.ok(l.place[placeKey(dir).split('.')[2]])
   assert.deepEqual(Object.keys(en).sort(), Object.keys(nl).sort())
+})
+
+test('the submission form opens with the mod filled in', () => {
+  const url = new URL(submitLink('github.com/a/some-mod'))
+  assert.equal(url.pathname, '/CrumbleCode/aVIary-registry/issues/new')
+  assert.equal(url.searchParams.get('template'), 'submit-mod.yml')
+  assert.equal(url.searchParams.get('repo'), 'https://github.com/a/some-mod')
+  assert.equal(url.searchParams.get('title'), 'Submit: some-mod')
 })

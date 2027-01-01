@@ -237,7 +237,8 @@
     "offFor": "wyłączone, gdy {{host}} jest włączony",
     "search": "Szukaj w moich modach",
     "noResults": "Brak wyników dla „{{query}}”",
-    "clearSearch": "Wyczyść wyszukiwanie"
+    "clearSearch": "Wyczyść wyszukiwanie",
+    "upToDate": "Wszystkie mody są aktualne."
   },
   "settings": {
     "title": "Ustawienia",
