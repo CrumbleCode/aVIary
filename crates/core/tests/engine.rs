@@ -2349,3 +2349,34 @@ fn fix_with_a_cancelled_engine_touches_nothing() {
         "the build folder is untouched"
     );
 }
+
+#[test]
+fn modder_switch_is_reversible_and_rejects_edits() {
+    let w = World::new("vodka");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let file = t.roots().mods.join("camera.asi");
+    let before = snapshot(&w.install.exe_dir());
+    let switch = |on| {
+        w.engine
+            .switch_component(t, "camera", "{mods}/camera.asi", on)
+    };
+    w.probe.0.store(true, Ordering::Relaxed);
+    assert!(switch(false).is_err());
+    w.probe.0.store(false, Ordering::Relaxed);
+    switch(false).unwrap();
+    assert!(!file.exists());
+    assert!(w.engine.state(t).unwrap().mods["camera"].enabled);
+    assert!(w.engine.repair(t).unwrap().problems.is_empty());
+    switch(true).unwrap();
+    assert_eq!(snapshot(&w.install.exe_dir()), before);
+    fs::write(&file, b"edited").unwrap();
+    assert!(switch(false).is_err());
+    assert_eq!(fs::read(file).unwrap(), b"edited");
+}

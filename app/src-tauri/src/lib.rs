@@ -1328,6 +1328,70 @@ struct RepoLook {
 }
 
 #[tauri::command]
+async fn modder_refresh(app: AppState<'_>, id: String) -> Res<CatalogMod> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let _loading = lock(&app.catalog_load);
+        let (http, dirs, src, build, generation) = {
+            let s = lock(&app.session);
+            let src = s
+                .config
+                .sources
+                .iter()
+                .find(|x| x.id == id && x.enabled && matches!(&x.kind, SourceKind::Github { .. }))
+                .ok_or_else(|| aviary_core::Error::NotFound(id.clone()))?;
+            (
+                s.engine.http.clone(),
+                s.dirs.clone(),
+                src.clone(),
+                s.config.active_install().map(|i| i.build_id.clone()),
+                app.catalog_generation.load(Ordering::SeqCst),
+            )
+        };
+        if !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        {
+            return Err("Invalid GitHub source identifier".to_string().into());
+        }
+        let marker = dirs.cache().join(format!("gh-{id}-releases.json.asked"));
+        match std::fs::remove_file(&marker) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string().into()),
+        }
+        let found = look_up(http.as_ref(), &dirs, &src, build.as_deref())?;
+        if !marker.is_file() {
+            return Err(
+                "GitHub did not confirm the release list. Keeping cached versions."
+                    .to_string()
+                    .into(),
+            );
+        }
+        let mut slot = lock(&app.catalog);
+        if app.catalog_generation.load(Ordering::SeqCst) != generation {
+            return Err("Sources changed during refresh. Try again."
+                .to_string()
+                .into());
+        }
+        if let Some(cat) = slot.as_mut() {
+            let c = Arc::make_mut(cat);
+            c.mods.retain(|m| m.source_id != id);
+            c.mods.push(found.clone());
+            let fits = c
+                .builds
+                .iter()
+                .map(|b| (b.id.clone(), aviary_core::compat::fit(c, &found, b)))
+                .collect();
+            c.mods.last_mut().unwrap().fit = fits;
+            c.problems.retain(|p| p.source_id != id);
+        }
+        Ok(found)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn look_up_repo(app: AppState<'_>, url: String) -> Res<RepoLook> {
     let app = app.inner().clone();
     blocking(move || {
@@ -1855,6 +1919,12 @@ pub fn run() {
             sources,
             add_source,
             set_source,
+            modder_archive,
+            modder_scan,
+            modder_switch,
+            modder_folder,
+            modder_log,
+            modder_refresh,
             look_up_repo,
             set_prereleases,
             look_at_file,
@@ -1866,4 +1936,233 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running aVIary");
+}
+
+#[tauri::command]
+async fn modder_scan(app: AppState<'_>) -> Res<(bool, Vec<(String, String, String)>)> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let s = lock(&app.session);
+        let b = s.builds_offline();
+        let t = s.target(&b, None)?;
+        Ok((s.engine.guard(t).is_err(), s.engine.component_scan(t)?))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn modder_switch(app: AppState<'_>, key: String, path: String, enabled: bool) -> Res<()> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let _job = lock(&app.job_lock);
+        let s = lock(&app.session);
+        let b = s.builds_offline();
+        let t = s.target(&b, None)?;
+        Ok(s.engine.switch_component(t, &key, &path, enabled)?)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn modder_folder(
+    handle: AppHandle,
+    app: AppState<'_>,
+    key: String,
+    path: Option<String>,
+) -> Res<()> {
+    let app = app.inner().clone();
+    let dir = blocking(move || {
+        let s = lock(&app.session);
+        let b = s.builds_offline();
+        let t = s.target(&b, None)?;
+        let state = s.engine.state(t)?;
+        let roots = t.roots();
+        let dir = state
+            .mods
+            .get(&key)
+            .into_iter()
+            .flat_map(|m| &m.files)
+            .filter(|f| path.as_ref().is_none_or(|p| f.path.to_string() == *p))
+            .find_map(|f| {
+                f.path
+                    .resolve(&roots)
+                    .parent()
+                    .filter(|d| d.is_dir())
+                    .map(Path::to_path_buf)
+            })
+            .ok_or_else(|| "No installed folder found".to_string())?;
+        Ok(dir)
+    })
+    .await?;
+    handle
+        .opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| UiError::from(e.to_string()))
+}
+
+#[tauri::command]
+async fn modder_log(app: AppState<'_>, filter: String, key: Option<String>) -> Res<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let app = app.inner().clone();
+    blocking(move || {
+        use aviary_core::modder_debug::{aliases, issue, mentions};
+        let (dir, keys) = {
+            let s = lock(&app.session);
+            let b = s.builds_offline();
+            let t = s.target(&b, None)?;
+            let keys = if let Some(id) = key.as_ref() {
+                let state = s.engine.state(t)?;
+                let m = state
+                    .mods
+                    .get(id)
+                    .ok_or_else(|| "Mod no longer installed".to_string())?;
+                let names = m
+                    .files
+                    .iter()
+                    .map(|f| f.path.file_name().to_string())
+                    .collect::<Vec<_>>();
+                aliases(&m.name, &names)
+            } else {
+                Vec::new()
+            };
+            (t.roots().exe, keys)
+        };
+        let term = filter.trim().to_lowercase();
+        let mut files = vec![dir.join("vise.log")];
+        if (key.is_some() || !term.is_empty())
+            && let Ok(rd) = std::fs::read_dir(&dir)
+        {
+            files.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        let name = p
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_lowercase();
+                        name.ends_with(".log")
+                            && name != "vise.log"
+                            && (if key.is_some() {
+                                mentions(&name, &keys)
+                            } else {
+                                name.contains(&term)
+                            })
+                    })
+                    .take(5),
+            );
+        }
+        let mut result = String::new();
+        let mut read_count = 0;
+        for (i, p) in files.iter().enumerate() {
+            if p.is_symlink() || !p.is_file() {
+                continue;
+            }
+            let Ok(mut f) = std::fs::File::open(p) else {
+                continue;
+            };
+            let Ok(meta) = f.metadata() else { continue };
+            if f.seek(SeekFrom::Start(meta.len().saturating_sub(262144)))
+                .is_err()
+            {
+                continue;
+            }
+            let mut data = Vec::new();
+            if f.take(262144).read_to_end(&mut data).is_err() {
+                continue;
+            }
+            let log = String::from_utf8_lossy(&data);
+            read_count += 1;
+            let lines = log
+                .lines()
+                .rev()
+                .filter(|l| {
+                    if key.is_some() {
+                        issue(l) && (i != 0 || mentions(l, &keys))
+                    } else {
+                        i != 0 || l.to_lowercase().contains(&term)
+                    }
+                })
+                .take(100)
+                .collect::<Vec<_>>();
+            if !lines.is_empty() {
+                result.push_str(&format!(
+                    "--- {} ---\n",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                for line in lines.into_iter().rev() {
+                    result.extend(line.chars().take(800));
+                    result.push('\n');
+                }
+            }
+        }
+        if key.is_some() && result.is_empty() {
+            result = if read_count == 0 {
+                "No readable VISE or matching plugin logs found."
+            } else {
+                "No matching warnings or errors in recent log tails."
+            }
+            .into();
+        }
+        Ok(aviary_core::paths::redact(&result))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn modder_archive(app: AppState<'_>, id: String, branch: String) -> Res<String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        if branch.len() > 160
+            || branch.split('/').any(|p| {
+                p.is_empty()
+                    || p.starts_with('.')
+                    || p.contains("..")
+                    || !p
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            })
+        {
+            return Err("Invalid branch name".to_string().into());
+        }
+        let _job = lock(&app.job_lock);
+        let (http, dir, url) = {
+            let s = lock(&app.session);
+            let source = s
+                .config
+                .sources
+                .iter()
+                .find(|x| x.id == id && x.enabled)
+                .ok_or_else(|| aviary_core::Error::NotFound(id.clone()))?;
+            let SourceKind::Github { owner, repo, .. } = &source.kind else {
+                return Err("GitHub repository required".to_string().into());
+            };
+            if [owner, repo].iter().any(|part| {
+                part.is_empty()
+                    || part.starts_with('.')
+                    || !part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+            }) {
+                return Err("Invalid repository".to_string().into());
+            }
+            (
+                s.engine.http.clone(),
+                s.dirs.cache().join("modder"),
+                format!("https://github.com/{owner}/{repo}/archive/refs/heads/{branch}.zip"),
+            )
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let file = dir.join(format!("source-{stamp}.zip"));
+        if let Err(e) = http.download(&url, &[], &file, 128 * 1024 * 1024, &|_, _| {}) {
+            let _ = std::fs::remove_file(&file);
+            return Err(e.into());
+        }
+        Ok(file.to_string_lossy().into_owned())
+    })
+    .await
 }
