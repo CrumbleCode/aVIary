@@ -3,12 +3,12 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, latestVersion, toUiError, tr, type InstalledMod, type SourceView, type UiError } from '../api'
 import { EmptyIcon, Loading, ModArt, ModImage } from '../components/Visuals'
-import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus, RefreshCw, Search, Trash2, Wrench } from 'lucide-react'
+import { Download, FlaskConical, FolderOpen, History, MoreHorizontal, Play, Plus, RefreshCw, Search, Send, Trash2, Wrench } from 'lucide-react'
 import { ErrorBox } from '../components/ErrorBox'
 import { Toggle } from '../components/Toggle'
 import { ModLists } from '../components/ModLists'
 import { AddMod } from '../components/AddMod'
-import { LOCAL, addedMods, type Added } from '../addMod'
+import { LOCAL, addedMods, submitLink, type Added } from '../addMod'
 import { useFolderDrop } from '../hooks/drop'
 import { foreignToggleKey, useFlow, useToggles } from '../flow/context'
 import { keys, modStatus, useCatalog, useInstalled, useSources } from '../hooks/data'
@@ -39,6 +39,7 @@ export function MyMods({
   const [menu, setMenu] = useState<string | null>(null)
   const [adding, setAdding] = useState<{ file?: string; into?: string } | null>(null)
   const [checking, setChecking] = useState(false)
+  const [checked, setChecked] = useState(false)
   const [query, setQuery] = useState('')
   // One deferred text feeds the filters, the empty-state checks and the "no results" message, so they always agree.
   const q = useDeferredValue(query)
@@ -103,6 +104,13 @@ export function MyMods({
       {s.prereleases ? t('addmod.testVersionsOff') : t('addmod.testVersions')}
     </button>
   )
+  // Only GitHub projects: a file from the player's own PC has no page a curator can look at.
+  const submit = (s: SourceView) => (
+    <button type="button" role="menuitem" title={t('addmod.submitHelp')} onClick={() => (setMenu(null), void api.openLink(submitLink(s.detail)).catch(failed))}>
+      <Send size={15} />
+      {t('addmod.submit')}
+    </button>
+  )
   const forget = (a: Added) => {
     setMenu(null)
     if (a.source) void api.setSource(a.source.id, null, true).then(setSources).catch(failed)
@@ -110,9 +118,13 @@ export function MyMods({
   }
   const checkNow = () => {
     setChecking(true)
+    setChecked(false)
     void api
       .catalog(true, true)
-      .then((c) => qc.setQueryData(keys.catalog, c))
+      .then((c) => {
+        qc.setQueryData(keys.catalog, c)
+        setChecked(true)
+      })
       .catch(failed)
       .finally(() => setChecking(false))
   }
@@ -157,6 +169,10 @@ export function MyMods({
             <FolderOpen size={16} />
             {t('mymods.showFolder')}
           </button>
+          <button type="button" className="btn-secondary" disabled={checking} onClick={checkNow}>
+            <RefreshCw size={16} className={checking ? 'spin' : undefined} />
+            {t('settings.checkUpdates')}
+          </button>
           <button type="button" className={updatable.length > 0 ? 'btn-secondary' : 'btn-primary'} onClick={() => setAdding({})}>
             <Plus size={16} />
             {t('addmod.title')}
@@ -169,6 +185,12 @@ export function MyMods({
           )}
         </div>
       </header>
+
+      {checked && !checking && updatable.length === 0 && mods.length > 0 && (
+        <p className="muted small" role="status">
+          {t('mymods.upToDate')}
+        </p>
+      )}
 
       {/* Always there: a new player with no mods yet must be able to import a shared list. */}
       <ModLists empty={mods.length === 0} importText={importText} onImportShown={onImportShown} />
@@ -332,6 +354,7 @@ export function MyMods({
                         </button>
                       )}
                       {sourceOf(m) && testVersions(sourceOf(m)!)}
+                      {sourceOf(m) && submit(sourceOf(m)!)}
                       <button type="button" role="menuitem" onClick={() => (setMenu(null), void api.openModsFolder(m.key))}>
                         <FolderOpen size={15} />
                         {t('mymods.showFolder')}
@@ -353,12 +376,6 @@ export function MyMods({
         <section className="manual">
           <div className="section-head">
             <h2>{t('addmod.section')}</h2>
-            {(sources.data ?? []).some((s) => s.kind === 'github') && (
-              <button type="button" className="btn-secondary small" disabled={checking} onClick={checkNow}>
-                <RefreshCw size={14} className={checking ? 'spin' : undefined} />
-                {t('settings.checkUpdates')}
-              </button>
-            )}
           </div>
           <p className="muted">{t('addmod.sectionHelp')}</p>
           <ul className="mod-list">
@@ -401,7 +418,10 @@ export function MyMods({
                     {menu === a.id && (
                       <div className="menu" role="menu" onMouseLeave={() => setMenu(null)}>
                         {a.source ? (
-                          testVersions(a.source)
+                          <>
+                            {testVersions(a.source)}
+                            {submit(a.source)}
+                          </>
                         ) : (
                           <button type="button" role="menuitem" onClick={() => (setMenu(null), setAdding({ into: a.id }))}>
                             <Plus size={15} />

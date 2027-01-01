@@ -237,7 +237,8 @@
     "kept": "version kept",
     "runsOn": "runs on {{host}}",
     "replacedBy": "replaced by {{name}}",
-    "offFor": "off while {{host}} is on"
+    "offFor": "off while {{host}} is on",
+    "upToDate": "All your mods are up to date."
   },
   "settings": {
     "title": "Settings",
@@ -540,6 +541,8 @@
     "testVersionsOff": "No more test versions",
     "testVersionsHelp": "Versions the author marked as a pre-release on GitHub.",
     "noMod": "No mod found. Is the link right, and did the author put a .zip, .asi, .dll or .luau under Releases?",
-    "looking": "Looking at the file"
+    "looking": "Looking at the file",
+    "submit": "Suggest for the mod list",
+    "submitHelp": "Opens the form on GitHub with this mod filled in. When aVIary's curators add it, everyone finds it in Discover."
   }
 }

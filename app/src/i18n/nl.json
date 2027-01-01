@@ -237,7 +237,8 @@
     "kept": "versie vastgehouden",
     "runsOn": "draait op {{host}}",
     "replacedBy": "vervangen door {{name}}",
-    "offFor": "uit zolang {{host}} aan staat"
+    "offFor": "uit zolang {{host}} aan staat",
+    "upToDate": "Al je mods zijn up-to-date."
   },
   "settings": {
     "title": "Instellingen",
@@ -540,6 +541,8 @@
     "testVersionsOff": "Geen testversies meer",
     "testVersionsHelp": "Versies die de maker op GitHub als voorlopig aanduidt.",
     "noMod": "Geen mod gevonden. Klopt de link, en heeft de maker er onder Releases een .zip, .asi, .dll of .luau bij gezet?",
-    "looking": "Bestand bekijken"
+    "looking": "Bestand bekijken",
+    "submit": "Voorstellen voor de modlijst",
+    "submitHelp": "Opent het formulier op GitHub met deze mod al ingevuld. Als de beheerders van aVIary hem toevoegen, vindt iedereen hem in Ontdekken."
   }
 }
