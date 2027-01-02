@@ -403,6 +403,7 @@
     "broken": "May not work with {{build}}",
     "impossible": "Not possible with {{build}}",
     "impossibleHelp": "This mod (or a helper it needs) has to sit next to the game program. {{build}} keeps that program inside the game folder, which aVIary never changes.",
+    "otherBuild": "This mod is only for another build. {{build}} does not need it.",
     "brokenHelp": "Its README, its issues or players report that it does not work with {{build}}. You can still install it and try."
   },
   "pop": {

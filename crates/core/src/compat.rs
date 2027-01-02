@@ -34,6 +34,13 @@ pub enum Fit {
 pub enum Impossible {
     /// Files beside the game program, which this build keeps inside the game folder.
     ExeFiles,
+    /// It is the mod loader of another build, or needs that one.
+    OtherBuild,
+}
+
+/// Whether `id` is the mod loader of some build, but not of this one.
+fn loader_of_another(id: &str, build: &BuildDef, builds: &[BuildDef]) -> bool {
+    build.loader.as_deref() != Some(id) && builds.iter().any(|b| b.loader.as_deref() == Some(id))
 }
 
 fn same_family(a: &BuildDef, b: &BuildDef) -> bool {
@@ -96,6 +103,11 @@ fn fit_inner(cat: &Catalog, cm: &CatalogMod, build: &BuildDef, seen: &mut HashSe
     let Some(v) = cm.entry.latest() else {
         return Fit::Untested;
     };
+    if loader_of_another(&cm.entry.id, build, &cat.builds) {
+        return Fit::Impossible {
+            reason: Impossible::OtherBuild,
+        };
+    }
     let own = fit_version(v, build, &cat.builds);
     if !seen.insert(cm.key.clone()) {
         return own;

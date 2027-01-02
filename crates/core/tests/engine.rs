@@ -2627,3 +2627,59 @@ fn a_mod_that_does_not_work_on_the_other_build_is_named_and_left_out() {
         .unwrap_err();
     assert_eq!(e.kind(), "game_running");
 }
+
+#[test]
+fn mods_for_one_build_stay_with_it() {
+    let mut w = World::new("cnf");
+    add_cnf_loader(&mut w);
+    let z = zip(&w.root.join("zips/starter.zip"), &[("starter.dll", b"s")]);
+    w.catalog.mods.push(entry(
+        "cnf-starter",
+        ModKind::Mod,
+        &[],
+        &["cnf-loader"],
+        vec![version("1.0.0", z, &[("starter.dll", "{mods}/")], &[])],
+    ));
+    let cnf = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &cnf,
+    };
+    let other = second_install(&w, "larpcity", "bin/larp.exe");
+    let larp = w.catalog.build("larpcity").unwrap().clone();
+    let t2 = Target {
+        install: &other,
+        build: &larp,
+    };
+    use aviary_core::compat::{Fit, Impossible, fit};
+    for id in ["cnf-loader", "cnf-starter"] {
+        let m = w.catalog.get(id).unwrap();
+        assert_eq!(
+            fit(&w.catalog, m, &larp),
+            Fit::Impossible {
+                reason: Impossible::OtherBuild
+            }
+        );
+        assert_eq!(fit(&w.catalog, m, &cnf), Fit::Untested);
+    }
+
+    for k in ["cnf-starter", "camera"] {
+        w.engine.install(t, &w.catalog, k, None, &noop).unwrap();
+    }
+    let from = w.engine.state(t).unwrap();
+    let r = w
+        .engine
+        .match_to(&from, t2, &w.catalog, &[], &noop)
+        .unwrap();
+    assert!(r.skipped.is_empty());
+    let there = w.engine.state(t2).unwrap();
+    assert_eq!(there.mods.keys().collect::<Vec<_>>(), ["camera"]);
+
+    // The other way around they stay on.
+    w.engine.uninstall(t2, "camera", false).unwrap();
+    let from = w.engine.state(t2).unwrap();
+    w.engine.match_to(&from, t, &w.catalog, &[], &noop).unwrap();
+    let here = w.engine.state(t).unwrap();
+    assert!(here.mods["cnf-starter"].enabled && here.mods["cnf-loader"].enabled);
+    assert!(!here.mods["camera"].enabled);
+}

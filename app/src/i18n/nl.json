@@ -403,6 +403,7 @@
     "broken": "Werkt mogelijk niet met {{build}}",
     "impossible": "Kan niet met {{build}}",
     "impossibleHelp": "Deze mod (of een hulpprogramma dat hij nodig heeft) moet naast het spelprogramma staan. {{build}} houdt dat programma in de spelmap, en daar verandert aVIary nooit iets.",
+    "otherBuild": "Deze mod is alleen voor een andere build. {{build}} heeft hem niet nodig.",
     "brokenHelp": "De README, de issues of spelers melden dat hij niet werkt met {{build}}. Je kunt hem toch installeren en proberen."
   },
   "pop": {

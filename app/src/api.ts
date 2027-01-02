@@ -80,7 +80,7 @@ export type Fit =
   | { fit: 'untested' }
   | { fit: 'made_for'; builds: string[] }
   | { fit: 'broken' }
-  | { fit: 'impossible'; reason: 'exe_files' }
+  | { fit: 'impossible'; reason: 'exe_files' | 'other_build' }
 
 export interface CatalogMod {
   key: string
