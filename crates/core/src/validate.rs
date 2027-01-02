@@ -262,6 +262,11 @@ pub fn check_entry_sites(
                 p.push(format!("{tag}: keep_on_update: {e}"));
             }
         }
+        for k in &v.self_updates {
+            if let Err(e) = TokenPath::parse(k) {
+                p.push(format!("{tag}: self_updates: {e}"));
+            }
+        }
         for pr in &v.provides {
             if pr.id.trim().is_empty() || pr.id == m.id {
                 p.push(format!("{tag}: provides needs the id of another mod"));

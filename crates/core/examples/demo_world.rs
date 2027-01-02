@@ -92,6 +92,7 @@ fn entry(dir: &Path, m: &M) -> ModEntry {
                     })
                     .collect(),
                 keep_on_update: vec![],
+                self_updates: vec![],
                 launch: vec![],
                 installer: None,
                 ini: vec![],

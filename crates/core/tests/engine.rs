@@ -63,6 +63,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
             })
             .collect(),
         keep_on_update: keep.iter().map(|s| s.to_string()).collect(),
+        self_updates: vec![],
         launch: vec![],
         installer: None,
         ini: vec![],
@@ -2682,4 +2683,107 @@ fn mods_for_one_build_stay_with_it() {
     let here = w.engine.state(t).unwrap();
     assert!(here.mods["cnf-starter"].enabled && here.mods["cnf-loader"].enabled);
     assert!(!here.mods["camera"].enabled);
+}
+
+#[test]
+fn repair_puts_a_changed_file_back_and_keeps_the_changed_copy() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    w.engine
+        .install(t, &w.catalog, "kerosene", None, &noop)
+        .unwrap();
+    let asi = w.install.exe_dir().join("mods/Kerosene/kerosene.asi");
+    let good = fs::read(&asi).unwrap();
+    fs::write(&asi, b"something else").unwrap();
+    assert_eq!(w.engine.repair(t).unwrap().problems.len(), 1);
+    w.engine.fix(t, &w.catalog, "kerosene", &noop).unwrap();
+    assert_eq!(fs::read(&asi).unwrap(), good);
+    assert!(w.engine.repair(t).unwrap().problems.is_empty());
+    let kept = walk(&w.engine.dirs.backups());
+    assert!(
+        kept.iter()
+            .any(|p| fs::read(p).is_ok_and(|b| b == b"something else"))
+    );
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            out.extend(walk(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_mod_that_updates_itself_is_no_problem() {
+    let mut w = World::new("larpcity");
+    let build = w.build();
+    let install = w.install.clone();
+    let t = Target {
+        install: &install,
+        build: &build,
+    };
+    for v in ["1.0.0", "1.1.0"] {
+        let z = zip(
+            &w.root.join(format!("zips/online-{v}.zip")),
+            &[("online.dll", v.as_bytes())],
+        );
+        let ver = version(v, z, &[("online.dll", "{mods}/")], &[]);
+        if v == "1.0.0" {
+            w.catalog
+                .mods
+                .push(entry("online", ModKind::Mod, &[], &[], vec![ver]));
+        } else {
+            let m = w.catalog.mods.iter_mut().find(|m| m.key == "online");
+            m.unwrap().entry.versions.push(ver);
+        }
+    }
+    w.engine
+        .install(t, &w.catalog, "online", Some("1.0.0"), &noop)
+        .unwrap();
+    let dll = install.exe_dir().join("mods/online.dll");
+    fs::write(&dll, b"its own newer version").unwrap();
+    assert_eq!(w.engine.repair(t).unwrap().problems.len(), 1);
+
+    // The list says so later: an installed copy learns it without being placed again.
+    for m in w.catalog.mods.iter_mut().filter(|m| m.key == "online") {
+        for v in m.entry.versions.iter_mut() {
+            v.self_updates = vec!["{mods}/online.dll".into()];
+        }
+    }
+    let r = w.engine.refresh_installed(t, &w.catalog, &noop).unwrap();
+    assert!(r.refreshed.is_empty());
+    assert_eq!(r.done, ["self_updates:online"]);
+    let r = w.engine.refresh_installed(t, &w.catalog, &noop).unwrap();
+    assert!(r.done.is_empty());
+    assert_eq!(fs::read(&dll).unwrap(), b"its own newer version");
+    assert!(w.engine.repair(t).unwrap().problems.is_empty());
+
+    // Repair leaves it, and it can go off and on.
+    w.engine.fix(t, &w.catalog, "online", &noop).unwrap();
+    for on in [false, true] {
+        w.engine.set_enabled(t, "online", on, false, &[]).unwrap();
+        assert_eq!(dll.exists(), on);
+        assert!(w.engine.repair(t).unwrap().problems.is_empty());
+    }
+    assert_eq!(fs::read(&dll).unwrap(), b"its own newer version");
+
+    // An update through aVIary replaces it, and removing takes it out.
+    let r = w
+        .engine
+        .install(t, &w.catalog, "online", Some("1.1.0"), &noop)
+        .unwrap();
+    assert!(r.changed_files.is_empty());
+    assert_eq!(fs::read(&dll).unwrap(), b"1.1.0");
+    fs::write(&dll, b"newer again").unwrap();
+    w.engine.uninstall(t, "online", false).unwrap();
+    assert!(!dll.exists());
 }

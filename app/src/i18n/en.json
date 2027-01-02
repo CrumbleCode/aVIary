@@ -226,6 +226,7 @@
     "takeOver": "Manage with aVIary",
     "takeOverHelp": "Installs this mod through aVIary, so you get its updates. Your own file is set aside and comes back when you remove the mod.",
     "problemsTitle": "Some files are missing or changed",
+    "problemsHelp": "Repair puts the original files back. A changed file goes to the backups folder of aVIary first.",
     "repair": "Repair",
     "safeModeBanner": "Your mods are off.",
     "safeModeOn": "Switch my mods back on",

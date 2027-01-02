@@ -235,6 +235,7 @@ export function MyMods({
                 </li>
               ))}
             </ul>
+            <p className="muted small">{t('mymods.problemsHelp')}</p>
           </div>
           <button
             type="button"

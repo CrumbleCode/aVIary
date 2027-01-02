@@ -59,6 +59,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)], keep: &[&str]) -> Mo
             })
             .collect(),
         keep_on_update: keep.iter().map(|s| s.to_string()).collect(),
+        self_updates: vec![],
         launch: vec![],
         installer: None,
         ini: vec![],

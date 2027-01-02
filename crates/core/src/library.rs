@@ -371,6 +371,7 @@ mod tests {
             builds: std::collections::BTreeMap::new(),
             install: vec![],
             keep_on_update: vec![],
+            self_updates: vec![],
             launch: vec![],
             installer: None,
             ini: vec![],

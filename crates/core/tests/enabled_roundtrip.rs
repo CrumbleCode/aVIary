@@ -63,6 +63,7 @@ fn version(v: &str, asset: Asset, install: &[(&str, &str)]) -> ModVersion {
             })
             .collect(),
         keep_on_update: vec![],
+        self_updates: vec![],
         launch: vec![],
         installer: None,
         ini: vec![],

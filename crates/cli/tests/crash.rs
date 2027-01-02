@@ -111,6 +111,7 @@ fn fixture() -> Fixture {
                 },
             ],
             keep_on_update: vec![],
+            self_updates: vec![],
             launch: vec![],
             installer: None,
             ini: vec![],

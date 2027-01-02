@@ -54,6 +54,9 @@ pub struct InstalledMod {
     pub extensions: Vec<String>,
     #[serde(default)]
     pub keep_on_update: Vec<TokenPath>,
+    /// Files the mod replaces by itself with a newer version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub self_updates: Vec<TokenPath>,
     pub installed_at: String,
     #[serde(default)]
     pub how_to_use: BTreeMap<String, String>,

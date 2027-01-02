@@ -236,6 +236,7 @@ fn build_fixture(plan: &Plan) -> (Fixture, usize, u64) {
                 requires: vec![],
                 extensions: vec![],
                 keep_on_update: vec![],
+                self_updates: vec![],
                 installed_at: "2026-01-01T00:00:00Z".into(),
                 how_to_use: BTreeMap::new(),
                 programs: vec![],

@@ -226,6 +226,7 @@
     "takeOver": "Beheren met aVIary",
     "takeOverHelp": "Installeert deze mod via aVIary, zodat je updates krijgt. Je eigen bestand gaat opzij en komt terug als je de mod verwijdert.",
     "problemsTitle": "Er ontbreken bestanden of ze zijn veranderd",
+    "problemsHelp": "Herstellen zet de originele bestanden terug. Een gewijzigd bestand gaat eerst naar de back-upmap van aVIary.",
     "repair": "Herstellen",
     "safeModeBanner": "Je mods staan uit.",
     "safeModeOn": "Zet mijn mods weer aan",
