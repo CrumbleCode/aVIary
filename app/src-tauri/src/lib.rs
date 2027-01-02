@@ -1244,6 +1244,43 @@ async fn set_foreign_enabled(app: AppState<'_>, path: String, enabled: bool) -> 
     .await
 }
 
+/// Puts a mod the player placed by hand, and the files that belong to it, in the recycle bin.
+#[tauri::command]
+async fn remove_foreign(app: AppState<'_>, path: String) -> Res<()> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let _job = lock(&app.job_lock);
+        let s = lock(&app.session);
+        let builds = s.builds_offline();
+        let t = s.target(&builds, None)?;
+        Ok(s.engine.remove_foreign(t, &path, &|files| {
+            trash::delete_all(files).map_err(|e| aviary_core::Error::Invalid(e.to_string()))
+        })?)
+    })
+    .await
+}
+
+/// Opens the folder of a mod placed by hand, with the file selected.
+#[tauri::command]
+async fn show_foreign(handle: AppHandle, app: AppState<'_>, path: String) -> Res<()> {
+    let app = app.inner().clone();
+    let file = blocking(move || {
+        let s = lock(&app.session);
+        let builds = s.builds_offline();
+        let t = s.target(&builds, None)?;
+        let files = s.engine.foreign_files(t, &path)?;
+        Ok(files.into_iter().next())
+    })
+    .await?;
+    match file {
+        Some(f) => handle
+            .opener()
+            .reveal_item_in_dir(f)
+            .map_err(|e| UiError::from(e.to_string())),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 async fn safe_mode(app: AppState<'_>, on: bool) -> Res<()> {
     let app = app.inner().clone();
@@ -2026,6 +2063,8 @@ pub fn run() {
             remove_extra,
             cancel_job,
             set_foreign_enabled,
+            remove_foreign,
+            show_foreign,
             safe_mode,
             fix,
             play,

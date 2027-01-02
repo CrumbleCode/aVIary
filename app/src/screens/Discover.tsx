@@ -26,6 +26,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const flow = useFlow()
   const [cat, setCat] = useState<(typeof CATEGORIES)[number]>('all')
   const [sort, setSort] = useState<Sort>('popular')
+  const [have, setHave] = useState<'all' | 'no' | 'yes'>('all')
   const [refreshing, setRefreshing] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const q = useDeferredValue(normalizeQuery(query))
@@ -38,11 +39,12 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
     const listed = (catalog.data?.mods ?? []).filter((m) => {
       // Files from this computer are in My mods; there is nothing to discover about them.
       if (m.source_id === LOCAL) return false
-      if (unavailable(modFit(m, buildId)) && !showAll) {
+      if (have !== 'yes' && unavailable(modFit(m, buildId)) && !showAll) {
         hidden++
         return false
       }
       if (cat !== 'all' && !m.entry.category.includes(cat)) return false
+      if (have !== 'all' && (modStatus(m, installed.data) === 'none') !== (have === 'no')) return false
       return true
     })
     // The id too: it stays the same when a mod gets another name.
@@ -69,7 +71,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
       )
     })
     return { mods: sorted, hidden }
-  }, [catalog.data, q, cat, sort, lang, buildId, showAll, favorites])
+  }, [catalog.data, installed.data, q, cat, have, sort, lang, buildId, showAll, favorites])
 
   if (catalog.isPending) return <Loading label={t('common.loading')} />
   if (catalog.isError) return <ErrorBox error={toUiError(catalog.error)} action={() => void catalog.refetch()} />
@@ -78,7 +80,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const build = buildName(catalog.data, buildId)
   // Featured: the most downloaded checked mod (not a helper) the player does not have yet.
   const featured =
-    !q && cat === 'all'
+    !q && cat === 'all' && have === 'all'
       ? mods.find((m) => m.trust === 'checked' && m.entry.kind === 'mod' && !unavailable(modFit(m, buildId)) && modStatus(m, installed.data) === 'none') ??
         mods.find((m) => m.trust === 'checked' && m.entry.kind === 'mod' && !unavailable(modFit(m, buildId)))
       : undefined
@@ -150,6 +152,11 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
           <RefreshCw size={15} className={refreshing ? 'spin' : undefined} />
           {t('discover.refresh')}
         </button>
+        <select value={have} onChange={(e) => setHave(e.target.value as typeof have)} aria-label={t('discover.have')} className="select">
+          <option value="all">{t('discover.haveAll')}</option>
+          <option value="no">{t('discover.haveNo')}</option>
+          <option value="yes">{t('discover.haveYes')}</option>
+        </select>
         <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="sort" className="select">
           <option value="popular">{t('discover.sortPopular')}</option>
           <option value="new">{t('discover.sortNew')}</option>

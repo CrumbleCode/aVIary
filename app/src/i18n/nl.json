@@ -83,7 +83,11 @@
     "showUnavailable_other": "Toon {{count}} mods die niet kunnen draaien op {{build}}",
     "hideUnavailable": "Verberg mods die niet kunnen draaien op {{build}}",
     "refresh": "Vernieuwen",
-    "refreshHelp": "Haal de nieuwste lijst met mods op"
+    "refreshHelp": "Haal de nieuwste lijst met mods op",
+    "have": "Geïnstalleerd of niet",
+    "haveAll": "Geïnstalleerd of niet",
+    "haveNo": "Niet geïnstalleerd",
+    "haveYes": "Geïnstalleerd"
   },
   "categories": {
     "all": "Alles",
@@ -238,7 +242,8 @@
     "runsOn": "draait op {{host}}",
     "replacedBy": "vervangen door {{name}}",
     "offFor": "uit zolang {{host}} aan staat",
-    "upToDate": "Al je mods zijn up-to-date."
+    "upToDate": "Al je mods zijn up-to-date.",
+    "added": "geplaatst op {{date}}"
   },
   "settings": {
     "title": "Instellingen",
@@ -353,7 +358,10 @@
     "replaced": "{{name}} komt in de plaats van: {{names}}.",
     "extensionsIn": "Mee geïnstalleerd: {{names}}. Je kunt uitbreidingen in Mijn mods uitzetten of verwijderen.",
     "extensionsFailed": "Kon niet worden gedownload: {{names}}. De mod zelf is geïnstalleerd. Je kunt de uitbreiding zelf installeren via Ontdekken.",
-    "unverifiedFile": "{{mod}} komt van je eigen pc. Niemand bij aVIary heeft hem gecontroleerd. Installeer hem alleen als je de maker vertrouwt."
+    "unverifiedFile": "{{mod}} komt van je eigen pc. Niemand bij aVIary heeft hem gecontroleerd. Installeer hem alleen als je de maker vertrouwt.",
+    "removeOwnTitle": "{{file}} verwijderen?",
+    "removeOwnText": "Het gaat naar de prullenbak, dus je kunt het nog terugzetten.",
+    "removeOwnBeside": "Deze bestanden horen erbij en gaan mee: {{files}}."
   },
   "errors": {
     "game_running": "Je spel staat nog open. Sluit het eerst, dan gaan we verder.",
@@ -395,6 +403,7 @@
     "broken": "Werkt mogelijk niet met {{build}}",
     "impossible": "Kan niet met {{build}}",
     "impossibleHelp": "Deze mod (of een hulpprogramma dat hij nodig heeft) moet naast het spelprogramma staan. {{build}} houdt dat programma in de spelmap, en daar verandert aVIary nooit iets.",
+    "otherBuild": "Deze mod is alleen voor een andere build. {{build}} heeft hem niet nodig.",
     "brokenHelp": "De README, de issues of spelers melden dat hij niet werkt met {{build}}. Je kunt hem toch installeren en proberen."
   },
   "pop": {

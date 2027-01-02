@@ -54,18 +54,24 @@ pub struct Differences {
     pub off: Vec<String>,
 }
 
-/// Mods that only make one kind of build load mods: every build keeps its own.
-fn is_loader(catalog: &Catalog, m: &InstalledMod) -> bool {
-    catalog
-        .builds
-        .iter()
-        .any(|b| b.loader.as_deref() == Some(m.key.as_str()))
+/// Mods for one kind of build: what makes it load mods, and what needs that. Every build keeps its own.
+fn is_tied(catalog: &Catalog, m: &InstalledMod) -> bool {
+    let loader = |id: &str| {
+        catalog
+            .builds
+            .iter()
+            .any(|b| b.loader.as_deref() == Some(id))
+    };
+    loader(&m.key)
+        || catalog
+            .get(&m.key)
+            .is_some_and(|c| c.entry.requires.iter().any(|r| loader(&r.id)))
 }
 
 fn wanted<'a>(catalog: &Catalog, from: &'a InstallState) -> Vec<&'a InstalledMod> {
     from.mods
         .values()
-        .filter(|m| m.enabled && !is_loader(catalog, m))
+        .filter(|m| m.enabled && !is_tied(catalog, m))
         .collect()
 }
 
@@ -98,7 +104,7 @@ fn surplus<'a>(
     }
     here.mods
         .values()
-        .filter(|m| m.enabled && m.installer.is_none() && !is_loader(catalog, m))
+        .filter(|m| m.enabled && m.installer.is_none() && !is_tied(catalog, m))
         .filter(|m| !needed.contains(m.key.as_str()) && !leave.contains(&m.key))
         .collect()
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { listen } from '@tauri-apps/api/event'
-import { api, toUiError, tr, type CatalogMod, type Installed, type InstallPlan, type Report, type UiError } from '../api'
+import { api, toUiError, tr, type CatalogMod, type ForeignFile, type Installed, type InstallPlan, type Report, type UiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { bytes } from '../bytes'
 import { ownInstallersFor } from '../ownInstaller'
@@ -614,9 +614,21 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     [t, setEnabled],
   )
 
+  const removeForeign = useCallback(
+    (f: ForeignFile) =>
+      setStep({
+        kind: 'confirm',
+        title: t('dialogs.removeOwnTitle', { file: f.name }),
+        text: [t('dialogs.removeOwnText'), ...(f.beside?.length ? [t('dialogs.removeOwnBeside', { files: f.beside.join(', ') })] : [])],
+        yes: t('mod.remove'),
+        then: () => run(t('common.loading'), () => api.removeForeign(f.path), t('common.done')),
+      }),
+    [t, run],
+  )
+
   const value = useMemo(
-    () => ({ install, setEnabled, update, restorePrevious, remove, run, ownOffFor }),
-    [install, setEnabled, update, restorePrevious, remove, run, ownOffFor],
+    () => ({ install, setEnabled, update, restorePrevious, remove, run, ownOffFor, removeForeign }),
+    [install, setEnabled, update, restorePrevious, remove, run, ownOffFor, removeForeign],
   )
 
   const toggles = useMemo(() => ({ pending, setForeignEnabled }), [pending, setForeignEnabled])
