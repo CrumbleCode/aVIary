@@ -1,5 +1,5 @@
 import { normalizeQuery, search } from '../search'
-import { useDeferredValue, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CheckCircle2, Download, RefreshCw } from 'lucide-react'
@@ -17,8 +17,11 @@ import { bySort, type Sort } from '../sort'
 
 const CATEGORIES = ['all', 'gameplay', 'characters', 'vehicles', 'music', 'camera', 'coop', 'menus', 'tools'] as const
 
+/** How many cards come in at a time. */
+const STEP = 60
 
-export function Discover({ query, onOpen }: { query: string; onOpen: (key: string) => void }) {
+/** `query` comes in a little after the search box, so that typing never waits for the list. */
+export const Discover = memo(function Discover({ query, onOpen }: { query: string; onOpen: (key: string) => void }) {
   const { t, i18n } = useTranslation()
   const catalog = useCatalog()
   const installed = useInstalled()
@@ -29,12 +32,13 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
   const [have, setHave] = useState<'all' | 'no' | 'yes'>('all')
   const [refreshing, setRefreshing] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const q = useDeferredValue(normalizeQuery(query))
+  const q = normalizeQuery(query)
   const lang = i18n.language
   const buildId = installed.data?.build_id
   const favorites = useListedCounts()
 
-  const { mods, hidden } = useMemo(() => {
+  // In order, before the search: a letter more or less changes which mods fit, not how they are sorted.
+  const { ordered, hidden } = useMemo(() => {
     let hidden = 0
     const listed = (catalog.data?.mods ?? []).filter((m) => {
       // Files from this computer are in My mods; there is nothing to discover about them.
@@ -47,31 +51,50 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
       if (have !== 'all' && (modStatus(m, installed.data) === 'none') !== (have === 'no')) return false
       return true
     })
-    // The id too: it stays the same when a mod gets another name.
-    const found = search(listed, q, (m) => [m.entry.name, m.entry.id], (m) => [m.entry.author, tr(m.entry.summary, lang), ...m.entry.category])
-    const list = [...found.keys()]
-    const released = (m: CatalogMod) => latestVersion(m.entry)?.released ?? ''
-    const created = (m: CatalogMod) => m.entry.repo_created ?? m.entry.versions.map((v) => v.released).sort()[0] ?? ''
-    const rank = (m: CatalogMod) => {
-      const f = modFit(m, buildId)
-      return unavailable(f) ? 2 : f.fit === 'broken' ? 1 : 0
-    }
-    const sorted = list.sort((a, b) => {
-      if (rank(a) !== rank(b)) return rank(a) - rank(b)
-      if (found.get(a) !== found.get(b)) return (found.get(b) ?? 0) - (found.get(a) ?? 0)
-      const by = bySort(
-        { name: a.entry.name, created: created(a), updated: released(a) },
-        { name: b.entry.name, created: created(b), updated: released(b) },
-        sort,
-      )
-      if (by !== null) return by
-      const trust = (m: CatalogMod) => (m.trust === 'checked' ? 0 : m.trust === 'signed' ? 1 : 2)
-      return (
-        popularity(b.entry, favorites?.[b.key]).score - popularity(a.entry, favorites?.[a.key]).score || trust(a) - trust(b) || a.entry.name.localeCompare(b.entry.name)
-      )
+    const rows = listed.map((mod) => {
+      const f = modFit(mod, buildId)
+      return {
+        mod,
+        name: mod.entry.name,
+        updated: latestVersion(mod.entry)?.released ?? '',
+        created: mod.entry.repo_created ?? mod.entry.versions.map((v) => v.released).sort()[0] ?? '',
+        rank: unavailable(f) ? 2 : f.fit === 'broken' ? 1 : 0,
+        score: popularity(mod.entry, favorites?.[mod.key]).score,
+        trust: mod.trust === 'checked' ? 0 : mod.trust === 'signed' ? 1 : 2,
+      }
     })
-    return { mods: sorted, hidden }
-  }, [catalog.data, installed.data, q, cat, have, sort, lang, buildId, showAll, favorites])
+    rows.sort(
+      (a, b) => a.rank - b.rank || (bySort(a, b, sort) ?? (b.score - a.score || a.trust - b.trust || a.name.localeCompare(b.name))),
+    )
+    return { ordered: rows, hidden }
+  }, [catalog.data, installed.data, cat, have, sort, buildId, showAll, favorites])
+
+  const mods = useMemo(() => {
+    if (!q) return ordered.map((r) => r.mod)
+    // The id too: it stays the same when a mod gets another name.
+    const found = search(ordered, q, (r) => [r.name, r.mod.entry.id], (r) => [r.mod.entry.author, tr(r.mod.entry.summary, lang), ...r.mod.entry.category])
+    // Equal ones keep the order they had.
+    return [...found].sort(([a, x], [b, y]) => a.rank - b.rank || y - x).map(([r]) => r.mod)
+  }, [ordered, q, lang])
+
+  // A screen or two of cards at first; more come in while scrolling.
+  const list = [q, cat, have, sort, buildId].join('|')
+  const [shown, setShown] = useState({ list, n: STEP })
+  const count = shown.list === list ? shown.n : STEP
+  const more = useRef<HTMLDivElement>(null)
+  const waiting = mods.length > count
+  useEffect(() => {
+    const el = more.current
+    if (!el || !waiting) return
+    const watch = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((e) => e.isIntersecting)) setShown({ list, n: count + STEP })
+      },
+      { root: el.closest('.content'), rootMargin: '1500px 0px' },
+    )
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [list, count, waiting])
 
   if (catalog.isPending) return <Loading label={t('common.loading')} />
   if (catalog.isError) return <ErrorBox error={toUiError(catalog.error)} action={() => void catalog.refetch()} />
@@ -180,13 +203,14 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
         </div>
       ) : (
         <ul className="grid">
-          {mods.map((m) => (
+          {mods.slice(0, count).map((m) => (
             <li key={m.key}>
-              <ModCard mod={m} installed={installed.data} build={build} onOpen={() => onOpen(m.key)} />
+              <ModCard mod={m} installed={installed.data} build={build} onOpen={onOpen} />
             </li>
           ))}
         </ul>
       )}
+      {waiting && <div ref={more} aria-hidden="true" />}
       {(hidden > 0 || showAll) && (
         <div className="show-all">
           <button type="button" className="btn-ghost" onClick={() => setShowAll((s) => !s)}>
@@ -196,7 +220,7 @@ export function Discover({ query, onOpen }: { query: string; onOpen: (key: strin
       )}
     </div>
   )
-}
+})
 
 export function TrustBadges({ mod, buildId, build }: { mod: CatalogMod; buildId?: string; build: string }) {
   const { t } = useTranslation()
@@ -217,20 +241,22 @@ export function TrustBadges({ mod, buildId, build }: { mod: CatalogMod; buildId?
   )
 }
 
-export function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed: Installed | null | undefined; build: string; onOpen: () => void }) {
+/** Drawn again only when something of this mod changes. `onOpen` has to stay the same function for that. */
+export const ModCard = memo(function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; installed: Installed | null | undefined; build: string; onOpen: (key: string) => void }) {
+  const open = () => onOpen(mod.key)
   const { t, i18n } = useTranslation()
   const flow = useFlow()
   const status = modStatus(mod, installed)
   const off = unavailable(modFit(mod, installed?.build_id))
   return (
     <article className={off ? 'card unavailable' : 'card'}>
-      <button type="button" className="card-open" onClick={onOpen} aria-label={mod.entry.name} tabIndex={-1}>
+      <button type="button" className="card-open" onClick={open} aria-label={mod.entry.name} tabIndex={-1}>
         <ModImage entry={mod.entry} className="card-img" lazy />
       </button>
       <FavoriteButton mod={mod} look="card" />
       <div className="card-body">
         <h3>
-          <button type="button" className="link-title" onClick={onOpen}>
+          <button type="button" className="link-title" onClick={open}>
             {mod.entry.name}
           </button>
         </h3>
@@ -259,4 +285,4 @@ export function ModCard({ mod, installed, build, onOpen }: { mod: CatalogMod; in
       </div>
     </article>
   )
-}
+})
