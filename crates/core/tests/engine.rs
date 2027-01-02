@@ -939,6 +939,9 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
         ("packages/pets/vise.mod.json", "{}"),
         ("packages/pets/scripts/main.luau", "x"),
         ("packages/notes/readme.txt", "no package"),
+        ("scripts/taxi.luau", "a script"),
+        ("scripts/taxi.json", "its settings"),
+        ("scripts/lib/part.luau", "part of a script"),
     ] {
         let p = exe_dir.join(f);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -950,7 +953,7 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
         .foreign(t)
         .unwrap()
         .into_iter()
-        .filter(|f| f.path.contains("plugins/") || f.path.contains("packages/"))
+        .filter(|f| f.path != "{exe}/xinput1_4.dll")
         .map(|f| (f.path, f.name))
         .collect();
     assert_eq!(
@@ -958,6 +961,7 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
         [
             ("{exe}/packages/pets/vise.mod.json".into(), "pets".into()),
             ("{exe}/plugins/speedo.asi".into(), "speedo.asi".into()),
+            ("{exe}/scripts/taxi.luau".into(), "taxi.luau".into()),
         ]
     );
 
@@ -967,6 +971,7 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
             "packages/pets/vise.mod.json",
         ),
         ("{exe}/plugins/speedo.asi", "plugins/speedo.asi"),
+        ("{exe}/scripts/taxi.luau", "scripts/taxi.luau"),
     ] {
         w.engine.set_foreign_enabled(t, path, false).unwrap();
         assert!(!exe_dir.join(file).exists());
@@ -982,6 +987,8 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
         "{exe}/plugins/speedo.ini",
         "{exe}/packages/pets/scripts/main.luau",
         "{exe}/plugins/.disabled/old.asi",
+        "{exe}/scripts/lib/part.luau",
+        "{exe}/scripts/taxi.json",
     ] {
         assert!(
             w.engine.set_foreign_enabled(t, path, false).is_err(),
@@ -995,6 +1002,74 @@ fn hand_placed_vise_plugins_and_packages_are_listed_and_switched() {
     assert!(!exe_dir.join("packages/pets/vise.mod.json").exists());
     w.engine.safe_mode_off(t).unwrap();
     assert_eq!(snapshot(&exe_dir), before);
+}
+
+#[test]
+fn hand_placed_mods_are_removed_with_their_own_files() {
+    let w = World::new("larpcity");
+    let build = w.build();
+    let t = Target {
+        install: &w.install,
+        build: &build,
+    };
+    let exe_dir = w.install.exe_dir();
+    for f in [
+        "mods/manual.asi",
+        "mods/manual.json",
+        "mods/other.json",
+        "packages/pets/vise.mod.json",
+        "packages/pets/scripts/main.luau",
+    ] {
+        let p = exe_dir.join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b"x").unwrap();
+    }
+    w.engine
+        .install(t, &w.catalog, "camera", None, &noop)
+        .unwrap();
+    let f = w.engine.foreign(t).unwrap();
+    let manual = f.iter().find(|f| f.name == "manual.asi").unwrap();
+    assert_eq!(manual.beside, ["manual.json"]);
+    assert!(manual.added.is_some());
+
+    let delete = |files: &[std::path::PathBuf]| -> aviary_core::Result<()> {
+        for f in files {
+            if f.is_dir() {
+                fs::remove_dir_all(f).unwrap();
+            } else {
+                fs::remove_file(f).unwrap();
+            }
+        }
+        Ok(())
+    };
+    // One that is off goes as well, and is forgotten.
+    w.engine
+        .set_foreign_enabled(t, "{mods}/manual.asi", false)
+        .unwrap();
+    w.engine
+        .remove_foreign(t, "{mods}/manual.asi", &delete)
+        .unwrap();
+    assert!(!exe_dir.join("mods/manual.asi.off").exists());
+    assert!(!exe_dir.join("mods/manual.json").exists());
+    assert!(exe_dir.join("mods/other.json").is_file());
+    assert!(w.engine.state(t).unwrap().foreign_disabled.is_empty());
+
+    w.engine
+        .remove_foreign(t, "{exe}/packages/pets/vise.mod.json", &delete)
+        .unwrap();
+    assert!(!exe_dir.join("packages/pets").exists());
+
+    // Never a mod aVIary installed, a file of the build, or something that is not there.
+    for path in [
+        "{mods}/camera.asi",
+        "{exe}/vcruntime140.dll",
+        "{mods}/gone.asi",
+    ] {
+        assert!(
+            w.engine.remove_foreign(t, path, &|_| panic!()).is_err(),
+            "{path}"
+        );
+    }
 }
 
 /// Says yes to every name in a fixed list of running programs.

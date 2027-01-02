@@ -228,6 +228,10 @@ export interface ForeignFile {
   size: number
   /** Name of the mod (VISE) whose own copy runs instead. */
   off_for?: string
+  /** When the file came into this folder. */
+  added?: string
+  /** Its settings and logs, which go along when it is removed. */
+  beside?: string[]
 }
 
 export interface Problem {
@@ -455,6 +459,8 @@ export const api = {
   cancelExtra: () => invoke<void>('cancel_extra'),
   cancelJob: () => invoke<null>('cancel_job'),
   removeExtra: (key: string, id: string) => invoke<void>('remove_extra', { key, id }),
+  removeForeign: (path: string) => invoke<void>('remove_foreign', { path }),
+  showForeign: (path: string) => invoke<void>('show_foreign', { path }),
   setForeignEnabled: (path: string, enabled: boolean) => invoke<void>('set_foreign_enabled', { path, enabled }),
   safeMode: (on: boolean) => invoke<void>('safe_mode', { on }),
   fix: (key: string) => invoke<Report>('fix', { key }),

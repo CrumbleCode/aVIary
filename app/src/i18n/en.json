@@ -83,7 +83,11 @@
     "showUnavailable_other": "Show {{count}} mods that can't run on {{build}}",
     "hideUnavailable": "Hide mods that can't run on {{build}}",
     "refresh": "Refresh",
-    "refreshHelp": "Get the newest list of mods"
+    "refreshHelp": "Get the newest list of mods",
+    "have": "Installed or not",
+    "haveAll": "Installed or not",
+    "haveNo": "Not installed",
+    "haveYes": "Installed"
   },
   "categories": {
     "all": "All",
@@ -238,7 +242,8 @@
     "runsOn": "runs on {{host}}",
     "replacedBy": "replaced by {{name}}",
     "offFor": "off while {{host}} is on",
-    "upToDate": "All your mods are up to date."
+    "upToDate": "All your mods are up to date.",
+    "added": "added {{date}}"
   },
   "settings": {
     "title": "Settings",
@@ -353,7 +358,10 @@
     "replaced": "{{name}} took the place of: {{names}}.",
     "extensionsIn": "Installed along with it: {{names}}. You can switch extensions off or remove them in My mods.",
     "extensionsFailed": "Could not be downloaded: {{names}}. The mod itself is installed. You can install the extension from Discover.",
-    "unverifiedFile": "{{mod}} comes from your own PC. Nobody at aVIary has checked it. Only install it if you trust the author."
+    "unverifiedFile": "{{mod}} comes from your own PC. Nobody at aVIary has checked it. Only install it if you trust the author.",
+    "removeOwnTitle": "Remove {{file}}?",
+    "removeOwnText": "It goes to the recycle bin, so you can still put it back.",
+    "removeOwnBeside": "These files belong to it and go along: {{files}}."
   },
   "errors": {
     "game_running": "Your game is still open. Close it first, then we'll continue.",

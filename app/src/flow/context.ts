@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { CatalogMod } from '../api'
+import type { CatalogMod, ForeignFile } from '../api'
 
 export interface FlowApi {
   /** `agreed`: the player was just told that nobody checked this mod. */
@@ -12,6 +12,8 @@ export interface FlowApi {
   run: (label: string, action: (say: (label: string) => void) => Promise<unknown>, done?: string) => void
   /** The game's own copy of a helper (Bogdy's ViceHook.dll) is off for a mod's copy: say why, offer to switch that mod off. */
   ownOffFor: (file: string, hostKey: string, hostName: string) => void
+  /** Ask, then put a mod placed by hand in the recycle bin. */
+  removeForeign: (f: ForeignFile) => void
 }
 
 export const FlowCtx = createContext<FlowApi | null>(null)

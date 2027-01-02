@@ -605,6 +605,12 @@ mod tests {
                 "anachronic",
             ),
             (
+                "LumeGX",
+                &["LumeGX Launcher.exe", "bin/larp.exe"],
+                "bin/larp.exe",
+                "lumegx",
+            ),
+            (
                 "VIctorySuspect",
                 &["versions/v2.1.0/victory-suspect.exe"],
                 "versions/v2.1.0/victory-suspect.exe",

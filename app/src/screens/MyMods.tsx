@@ -473,6 +473,7 @@ export function MyMods({
                   <span className="path">
                     {f.path}
                     {f.off_for ? ` · ${t('mymods.offFor', { host: f.off_for })}` : ''}
+                    {f.added ? ` · ${t('mymods.added', { date: new Date(f.added).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' }) })}` : ''}
                   </span>
                   {known.has(f.path) && <span className="muted">{t('mymods.looksLike', { mod: known.get(f.path)!.entry.name })}</span>}
                 </div>
@@ -492,6 +493,23 @@ export function MyMods({
                     toggles.setForeignEnabled(f.path, on)
                   }}
                 />
+                <div className="menu-wrap">
+                  <button type="button" className="btn-icon" aria-label={t('mymods.menu')} aria-expanded={menu === f.path} onClick={() => setMenu(menu === f.path ? null : f.path)}>
+                    <MoreHorizontal size={18} />
+                  </button>
+                  {menu === f.path && (
+                    <div className="menu" role="menu" onMouseLeave={() => setMenu(null)}>
+                      <button type="button" role="menuitem" onClick={() => (setMenu(null), void api.showForeign(f.path).catch(failed))}>
+                        <FolderOpen size={15} />
+                        {t('mymods.showFolder')}
+                      </button>
+                      <button type="button" role="menuitem" className="danger" onClick={() => (setMenu(null), flow.removeForeign(f))}>
+                        <Trash2 size={15} />
+                        {t('mod.remove')}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </li>
               )
             })}

@@ -227,6 +227,12 @@ pub struct ForeignFile {
     /// Off because this mod, which is on, brings its own copy (VISE and the build's ViceHook.dll).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub off_for: Option<String>,
+    /// When the file came into this folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<String>,
+    /// Names of files beside it that belong to it (`Speedo.json` of `Speedo.asi`) and go with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1751,7 +1757,8 @@ impl Engine {
     // ----- manually placed files -------------------------------------------------------------------
 
     /// Mod files in the build that aVIary did not put there: `.dll`/`.asi` in the mods folder and known
-    /// loader names beside the exe. Nothing else is ever shown or touched.
+    /// loader names beside the exe, and what VISE loads from its own folders. Nothing else is ever
+    /// shown or touched.
     pub fn foreign(&self, t: Target) -> Result<Vec<ForeignFile>> {
         let state = self.state(t)?;
         self.foreign_in(t, &state)
@@ -1782,7 +1789,16 @@ impl Engine {
             if ours.contains(&lower(&base)) {
                 return;
             }
-            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let meta = std::fs::metadata(path).ok();
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            // A copied file keeps the date its maker saved it; "created" is when it got here.
+            let added = meta
+                .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+            let beside = beside(&roots, &base, &ours)
+                .iter()
+                .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+                .collect();
             let off_for = state
                 .foreign_off_for
                 .iter()
@@ -1802,6 +1818,8 @@ impl Engine {
                 enabled,
                 size,
                 off_for,
+                added,
+                beside,
             });
         };
         let loadable = |n: &str| {
@@ -1839,7 +1857,7 @@ impl Engine {
                     );
                 }
             }
-            for (folder, depth) in [("plugins", 1), ("packages", 2)] {
+            for (folder, depth) in [("plugins", 1), ("packages", 2), ("scripts", 1)] {
                 for e in walkdir::WalkDir::new(roots.exe.join(folder))
                     .min_depth(depth)
                     .max_depth(depth)
@@ -1870,13 +1888,7 @@ impl Engine {
                 "{path} belongs to an installed mod"
             )));
         }
-        let name = tp.file_name().to_lowercase();
-        let allowed = (tp.root == RootToken::Mods
-            && (name.ends_with(".dll") || name.ends_with(".asi")))
-            || (tp.root == RootToken::Exe
-                && t.build.exe_files
-                && (PROXY_NAMES.contains(&name.as_str()) || vise_file(&tp.rel)));
-        if !allowed {
+        if !may_touch_foreign(t, &tp) {
             return Err(Error::Invalid(format!(
                 "{path} is not a mod file aVIary may touch"
             )));
@@ -1919,6 +1931,64 @@ impl Engine {
             }
         }
         tx.commit(&state)
+    }
+
+    /// The files of a manually placed mod on disk: the file itself (also when it is off) and what
+    /// belongs to it. A package is its whole folder.
+    pub fn foreign_files(&self, t: Target, path: &str) -> Result<Vec<PathBuf>> {
+        let state = self.state(t)?;
+        let tp = TokenPath::parse(path)?;
+        if state.owner_of(&tp).is_some() || !may_touch_foreign(t, &tp) {
+            return Err(Error::Invalid(format!(
+                "{path} is not a mod file you placed yourself"
+            )));
+        }
+        let roots = t.roots();
+        let on = tp.resolve(&roots);
+        let main = [off_path(&on), on.clone()]
+            .into_iter()
+            .filter(|p| p.is_file())
+            .collect::<Vec<_>>();
+        if main.is_empty() {
+            return Err(Error::NotFound(path.to_string()));
+        }
+        let ours: HashSet<String> = state
+            .mods
+            .values()
+            .flat_map(|m| m.files.iter().map(|f| lower(&f.path)))
+            .collect();
+        if tp.file_name().eq_ignore_ascii_case("vise.mod.json")
+            && let Some(dir) = on.parent()
+        {
+            let prefix = lower(&tp);
+            let prefix = prefix.trim_end_matches("vise.mod.json");
+            if !ours.iter().any(|f| f.starts_with(prefix)) {
+                return Ok(vec![dir.to_path_buf()]);
+            }
+        }
+        Ok(main.into_iter().chain(beside(&roots, &tp, &ours)).collect())
+    }
+
+    /// Removes a manually placed mod. `discard` gets the files and puts them in the recycle bin, so
+    /// a mod that is nowhere else can still be taken back.
+    pub fn remove_foreign(
+        &self,
+        t: Target,
+        path: &str,
+        discard: &dyn Fn(&[PathBuf]) -> Result<()>,
+    ) -> Result<()> {
+        let (_, mut state) = self.prepare(t)?;
+        let files = self.foreign_files(t, path)?;
+        discard(&files)?;
+        let tp = TokenPath::parse(path)?;
+        state.foreign_disabled.retain(|p| lower(p) != lower(&tp));
+        state
+            .foreign_off_for
+            .retain(|p, _| !p.eq_ignore_ascii_case(&tp.to_string()));
+        if let Some(sm) = state.safe_mode.as_mut() {
+            sm.foreign.retain(|p| lower(p) != lower(&tp));
+        }
+        Tx::begin(&self.dirs, &t.install.id, "foreign")?.commit(&state)
     }
 
     // ----- safe mode --------------------------------------------------------------------------------
@@ -2544,13 +2614,44 @@ fn fork_launcher(exe: &Path) -> Option<PathBuf> {
     Some(exe.with_file_name(format!("{stem}-launcher.exe")))
 }
 
-/// Files by hand in VISE's folders that aVIary may switch: a plugin right in `plugins`, or the manifest
-/// of a package (`packages/<name>/vise.mod.json`; VISE skips a package folder without it).
+/// Whether aVIary may switch or remove this file, which it did not place.
+fn may_touch_foreign(t: Target, tp: &TokenPath) -> bool {
+    let name = tp.file_name().to_lowercase();
+    match tp.root {
+        RootToken::Mods => name.ends_with(".dll") || name.ends_with(".asi"),
+        RootToken::Exe => {
+            t.build.exe_files && (PROXY_NAMES.contains(&name.as_str()) || vise_file(&tp.rel))
+        }
+        _ => false,
+    }
+}
+
+/// Settings, logs and the like of a manually placed mod: files beside it with its own name.
+fn beside(roots: &Roots, tp: &TokenPath, ours: &HashSet<String>) -> Vec<PathBuf> {
+    const KINDS: [&str; 7] = ["json", "ini", "toml", "cfg", "txt", "log", "png"];
+    let path = tp.resolve(roots);
+    // A loader beside the game's exe has a name the game or the build uses too (`version.txt`).
+    if tp.root == RootToken::Exe && !tp.rel.contains('/')
+        || tp.file_name().eq_ignore_ascii_case("vise.mod.json")
+    {
+        return vec![];
+    }
+    KINDS
+        .iter()
+        .map(|k| path.with_extension(k))
+        .filter(|p| p.is_file() && to_token(roots, p).is_some_and(|f| !ours.contains(&lower(&f))))
+        .collect()
+}
+
+/// Files by hand in VISE's folders that aVIary may switch: a plugin right in `plugins`, a script right
+/// in `scripts` (those in its subfolders are parts of one), or the manifest of a package
+/// (`packages/<name>/vise.mod.json`; VISE skips a package folder without it).
 fn vise_file(rel: &str) -> bool {
     let rel = rel.to_lowercase();
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
         ["plugins", f] => f.ends_with(".asi") || f.ends_with(".dll"),
+        ["scripts", f] => f.ends_with(".luau") || f.ends_with(".lua"),
         ["packages", dir, "vise.mod.json"] => !dir.starts_with('.'),
         _ => false,
     }

@@ -726,6 +726,31 @@
       "no_mods_env": "LARP_NO_MODS"
     },
     {
+      "id": "lumegx",
+      "name": "LumeGX",
+      "family": "larp",
+      "exe": [
+        "larp.exe"
+      ],
+      "mods_dirs": [
+        "{exe}/mods"
+      ],
+      "processes": [
+        "larp.exe"
+      ],
+      "play": {
+        "kind": "file",
+        "path": "{root}/LumeGX Launcher.exe"
+      },
+      "detect": {
+        "files_near_exe": [
+          "../LumeGX Launcher.exe"
+        ],
+        "repo": "gabztoo/LumeGX-RDNA1"
+      },
+      "no_mods_env": "LARP_NO_MODS"
+    },
+    {
       "id": "cnf",
       "name": "cnf",
       "exe": [
