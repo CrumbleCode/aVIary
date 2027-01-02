@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Compass, Layers, Play, Search, Settings as SettingsIcon, ShieldOff, Star } from 'lucide-react'
@@ -68,6 +68,9 @@ function Shell() {
   const flow = useFlow()
   const [view, setView] = useState<View>({ name: 'discover' })
   const [query, setQuery] = useState('')
+  // The box shows a letter at once; the list follows right behind it.
+  const listQuery = useDeferredValue(query)
+  const openFromDiscover = useCallback((key: string) => setView({ name: 'mod', key, from: 'discover' }), [])
   const [notice, setNotice] = useState<string | null>(null)
   const [importText, setImportText] = useState<string | null>(null)
 
@@ -240,7 +243,7 @@ function Shell() {
         >
           {/* Stays alive while another page shows, so its filter, sorting and place are kept. */}
           <div hidden={view.name !== 'discover'}>
-            <Discover query={query} onOpen={(key) => setView({ name: 'mod', key, from: 'discover' })} />
+            <Discover query={listQuery} onOpen={openFromDiscover} />
           </div>
           {view.name === 'favorites' && <Favorites onOpen={(key) => setView({ name: 'mod', key, from: 'favorites' })} onDiscover={() => nav('discover')} />}
           {view.name === 'mymods' && (

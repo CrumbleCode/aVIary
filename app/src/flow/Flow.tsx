@@ -144,7 +144,11 @@ export function FlowProvider({ children }: { children: ReactNode }) {
     void api
       .refreshInstalled()
       .then((r) => {
-        if (!r.refreshed?.length && !r.foreign_off?.length) return
+        if (!r.refreshed?.length && !r.foreign_off?.length) {
+          // Nothing to tell, but a note about a changed file may be gone now.
+          if (r.done.some((d) => d.startsWith('self_updates:'))) refresh({ catalog: false })
+          return
+        }
         refresh({ catalog: false })
         succeed(
           t('dialogs.refreshedTitle'),

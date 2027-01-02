@@ -1403,6 +1403,7 @@ fn draft(
             builds: BTreeMap::new(),
             install: g.rules.clone(),
             keep_on_update: vec![],
+            self_updates: vec![],
             launch: vec![],
             installer: None,
             ini: vec![],

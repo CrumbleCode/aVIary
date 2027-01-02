@@ -53,7 +53,7 @@ export function Favorites({ onOpen, onDiscover }: { onOpen: (key: string) => voi
         <ul className="grid">
           {cards.map((m) => (
             <li key={m.key} className={m.key in mine ? undefined : 'fav-gone'}>
-              <ModCard mod={m} installed={installed.data} build={build} onOpen={() => onOpen(m.key)} />
+              <ModCard mod={m} installed={installed.data} build={build} onOpen={onOpen} />
             </li>
           ))}
         </ul>

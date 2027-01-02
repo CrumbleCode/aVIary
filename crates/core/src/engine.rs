@@ -1359,6 +1359,7 @@ impl Engine {
         let state = self.state(t)?;
         let mut steps = vec![];
         let mut stamp = vec![];
+        let mut own_updates = vec![];
         for m in state.mods.values().filter(|m| m.installer.is_none()) {
             let Some(cm) = catalog.get(&m.key) else {
                 continue;
@@ -1368,6 +1369,12 @@ impl Engine {
             };
             if v.installer.is_some() || v.install.is_empty() {
                 continue;
+            }
+            // Nothing has to be placed again for this. A mod on another mod's copy of a helper has its
+            // files elsewhere; it gets this when it is placed again.
+            let own = self_updates(v);
+            if m.host.is_none() && m.self_updates != own {
+                own_updates.push((m.key.clone(), own));
             }
             let spec = version_spec(v);
             if m.spec.as_deref() == Some(spec.as_str()) {
@@ -1408,8 +1415,14 @@ impl Engine {
             .map(|m| m.key.clone())
             .collect();
         let mut early = Report::default();
-        if !stamp.is_empty() || !unfilled.is_empty() {
+        if !stamp.is_empty() || !unfilled.is_empty() || !own_updates.is_empty() {
             let (roots, mut st) = self.prepare(t)?;
+            for (k, own) in own_updates {
+                if let Some(m) = st.mods.get_mut(&k) {
+                    m.self_updates = own;
+                    early.done.push(format!("self_updates:{k}"));
+                }
+            }
             for (k, spec) in stamp {
                 if let Some(m) = st.mods.get_mut(&k) {
                     m.spec = Some(spec);
@@ -2148,7 +2161,7 @@ impl Engine {
                         f,
                         path,
                         meta,
-                        kept: m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path)),
+                        kept: may_differ(m, &f.path),
                     }
                 })
             })
@@ -2232,7 +2245,8 @@ impl Engine {
         problems
     }
 
-    /// Puts back missing files of a mod from the library (downloading again if needed).
+    /// Puts back missing and changed files of a mod from the library (downloading again if needed).
+    /// A changed file goes to the backups first.
     pub fn fix(
         &self,
         t: Target,
@@ -2276,6 +2290,26 @@ impl Engine {
         for f in updated.files.iter_mut() {
             let p = current_copy(&self.dirs, &state, &roots, &m, f, &disabled);
             if p.exists() {
+                if f.from.is_empty() || may_differ(&m, &f.path) || sha256_file(&p)? == f.sha256 {
+                    continue;
+                }
+                let src = item.file(&f.from);
+                if !src.is_file() {
+                    return Err(Error::NotFound(f.from.clone()));
+                }
+                let dest = self.dirs.backups().join(&state.install_id).join(format!(
+                    "changed/{}/{}{}",
+                    tx.id(),
+                    f.path.root.dir_name(),
+                    f.path.rel
+                ));
+                tx.mv(&p, &dest)?;
+                tx.copy(&src, &p)?;
+                crate::crypto::forget_hash(&p);
+                if let Some(h) = item.meta.file_hashes.get(&f.from) {
+                    f.sha256 = h.clone();
+                }
+                report.done.push(format!("replaced:{}", f.path));
                 continue;
             }
             // A copy aVIary set aside by mistake as someone else's file (an earlier clash over a
@@ -2832,7 +2866,7 @@ fn toggle(tx: &mut Tx, roots: &Roots, m: &mut InstalledMod, enable: bool) -> Res
         let off = off_path(&on);
         // When `.off` holds another mod's copy of the same file, this mod's copy is parked instead.
         let parked = tx.parked(&m.key, &f.path);
-        let keep = m.keep_on_update.iter().any(|k| lower(k) == lower(&f.path));
+        let keep = may_differ(m, &f.path);
         let ours = |p: &Path| -> Result<bool> { Ok(keep || sha256_file(p)? == f.sha256) };
         if enable {
             let from = if off.exists() && ours(&off)? {
@@ -2943,7 +2977,7 @@ fn remove_files(
         else {
             continue;
         };
-        if sha256_file(&p)? == f.sha256 {
+        if updates_itself(m, &f.path) || sha256_file(&p)? == f.sha256 {
             tx.trash(&p, &rel)?;
         } else {
             let stored = format!("changed/{}/{}", tx.id(), rel);
@@ -3301,6 +3335,7 @@ fn record(
             .iter()
             .filter_map(|k| TokenPath::parse(k).ok())
             .collect(),
+        self_updates: self_updates(v),
         installed_at: now(),
         how_to_use: how,
         programs: vec![],
@@ -3373,6 +3408,24 @@ fn provide_files(m: &mut InstalledMod, catalog: &Catalog) {
                 .collect();
         }
     }
+}
+
+fn self_updates(v: &ModVersion) -> Vec<TokenPath> {
+    v.self_updates
+        .iter()
+        .filter_map(|k| TokenPath::parse(k).ok())
+        .collect()
+}
+
+/// Whether the mod itself puts newer versions of this file in place.
+fn updates_itself(m: &InstalledMod, path: &TokenPath) -> bool {
+    m.self_updates.iter().any(|k| lower(k) == lower(path))
+}
+
+/// Whether this file may be something else than what aVIary placed: a settings file, or one the mod
+/// updates itself.
+fn may_differ(m: &InstalledMod, path: &TokenPath) -> bool {
+    updates_itself(m, path) || m.keep_on_update.iter().any(|k| lower(k) == lower(path))
 }
 
 /// Fingerprint of what decides where a version's files go: its rules, the files kept on update and
@@ -3627,6 +3680,7 @@ fn relocate(
     let own: HashSet<String> = m.files.iter().map(|f| lower(&f.path)).collect();
     m.claims = m.claims.iter().map(follow).collect();
     m.keep_on_update = m.keep_on_update.iter().map(follow).collect();
+    m.self_updates = m.self_updates.iter().map(follow).collect();
     for p in m.programs.iter_mut() {
         p.path = follow(&p.path);
     }
@@ -3820,6 +3874,7 @@ mod startup_perf_tests {
             requires: vec![],
             extensions: vec![],
             keep_on_update: vec![],
+            self_updates: vec![],
             installed_at: "2026-01-01T00:00:00Z".into(),
             how_to_use: BTreeMap::new(),
             programs: vec![],

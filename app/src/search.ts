@@ -14,6 +14,18 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 
+const plains = new Map<string, string>()
+
+/** `plain` for the words of a mod, which stay the same with every letter typed. */
+function plainField(text: string): string {
+  let p = plains.get(text)
+  if (p === undefined) {
+    p = plain(text)
+    plains.set(text, p)
+  }
+  return p
+}
+
 /** At most one letter added, left out, changed or swapped with its neighbour. */
 function oneOff(a: string, b: string): boolean {
   if (a === b) return true
@@ -40,11 +52,11 @@ export function searchScore(query: string, names: Field[], rest: Field[] = []): 
   const words = plain(q).split(' ').filter(Boolean)
   if (words.length === 0) return 0
   const joined = words.join('')
-  const fields = all.map(plain)
+  const fields = all.map(plainField)
   // Words run together: only from three letters on, or two letters across a space would fit anything.
-  if (joined.length >= 3 && names.some((f) => !!f && plain(f).replaceAll(' ', '').includes(joined))) return 2
+  if (joined.length >= 3 && names.some((f) => !!f && plainField(f).replaceAll(' ', '').includes(joined))) return 2
   if (words.every((w) => fields.some((f) => f.includes(w)))) return 1
-  const nameWords = names.flatMap((f) => (f ? [...plain(f).split(' '), plain(f).replaceAll(' ', '')] : []))
+  const nameWords = names.flatMap((f) => (f ? [...plainField(f).split(' '), plainField(f).replaceAll(' ', '')] : []))
   const close = (w: string) => fields.some((f) => f.includes(w)) || (w.length >= 4 && nameWords.some((n) => oneOff(w, n)))
   return words.every(close) || (joined.length >= 5 && nameWords.some((n) => oneOff(joined, n))) ? 0.5 : 0
 }

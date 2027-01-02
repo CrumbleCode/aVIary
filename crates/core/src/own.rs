@@ -133,6 +133,7 @@ fn entry(dirs: &DataDirs, m: &FileMod) -> CatalogMod {
                 builds: Default::default(),
                 install,
                 keep_on_update: vec![],
+                self_updates: vec![],
                 launch: vec![],
                 installer: None,
                 ini: vec![],
